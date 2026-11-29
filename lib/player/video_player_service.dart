@@ -20,6 +20,38 @@ class LocalVideo {
 /// How the current video is being played.
 enum VideoSource { dash, muxed, hls, file }
 
+/// A controller for HLS playlists that only ends when ExoPlayer does.
+///
+/// video_player reads the duration once, when the player is ready. A live playlist's window keeps growing (a stream
+/// with DVR that is younger than the DVR window), so the position soon passes that stale duration. video_player then
+/// clamps it to the duration and treats `position == duration` as completed: a few seconds in, the live stream
+/// "ended", Up next started, and the session stopped holding the screen and the wakelocks (reported 2026-11-29). Here
+/// the polled position stays just short of the duration, so `isCompleted` only comes from ExoPlayer's real end.
+@visibleForTesting
+class HlsVideoPlayerController extends VideoPlayerController {
+  HlsVideoPlayerController(super.url, {super.httpHeaders, super.videoPlayerOptions})
+    : super.networkUrl(formatHint: VideoFormat.hls);
+
+  static const _margin = Duration(milliseconds: 1);
+
+  /// [position] capped short of [duration] (when known), so it never reads as the end.
+  @visibleForTesting
+  static Duration capped(Duration position, Duration duration) =>
+      duration > _margin && position >= duration ? duration - _margin : position;
+
+  @override
+  Future<Duration?> get position async {
+    final p = await super.position;
+    return p == null ? null : capped(p, value.duration);
+  }
+
+  /// A seek past the stale duration (+10 s near the live edge) lands just short of it rather than on it. Seeking to
+  /// exactly the duration, which video_player does after the real end, still marks the video completed.
+  @override
+  Future<void> seekTo(Duration position) =>
+      super.seekTo(position > value.duration ? capped(position, value.duration) : position);
+}
+
 /// The one video player of the app (docs/playback.md): ExoPlayer through `video_player`, fed a local DASH manifest
 /// (HD), YouTube's muxed 360p stream, a live HLS playlist, or a downloaded file. It keeps playing in the background,
 /// and [YouPipeAudioHandler] mirrors it to the media notification.
@@ -338,9 +370,8 @@ class VideoPlayerService {
       return (c, VideoSource.file);
     }
     if (i.isLive && i.hlsUrl != null) {
-      final c = VideoPlayerController.networkUrl(
+      final c = HlsVideoPlayerController(
         Uri.parse(i.hlsUrl!),
-        formatHint: VideoFormat.hls,
         httpHeaders: {'User-Agent': i.hlsUserAgent},
         videoPlayerOptions: options,
       );
@@ -368,12 +399,17 @@ class VideoPlayerService {
     if (url == null) throw VideoUnavailable('NO_STREAMS', 'Nothing playable for ${i.videoId}');
     // The progressive stream goes through the loopback relay, which fetches it in 1 MB ranges at full speed.
     final muxed = i.muxedUrl == null ? null : await PlaybackProxy.uriFor(i.muxedUrl!);
-    final c = VideoPlayerController.networkUrl(
-      muxed ?? Uri.parse(url),
-      formatHint: i.muxedUrl == null ? VideoFormat.hls : null,
-      httpHeaders: {'User-Agent': i.muxedUrl == null ? i.hlsUserAgent : i.muxedUserAgent},
-      videoPlayerOptions: options,
-    );
+    final c = i.muxedUrl == null
+        ? HlsVideoPlayerController(
+            Uri.parse(url),
+            httpHeaders: {'User-Agent': i.hlsUserAgent},
+            videoPlayerOptions: options,
+          )
+        : VideoPlayerController.networkUrl(
+            muxed ?? Uri.parse(url),
+            httpHeaders: {'User-Agent': i.muxedUserAgent},
+            videoPlayerOptions: options,
+          );
     await c.initialize().timeout(_initTimeout);
     return (c, i.muxedUrl == null ? VideoSource.hls : VideoSource.muxed);
   }

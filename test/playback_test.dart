@@ -24,6 +24,20 @@ void main() {
     });
   });
 
+  group('live HLS position', () {
+    Duration s(int seconds) => Duration(seconds: seconds);
+
+    test('a position past the stale duration stays short of it, so the stream never reads as ended', () {
+      expect(HlsVideoPlayerController.capped(s(40), s(30)), s(30) - const Duration(milliseconds: 1));
+      expect(HlsVideoPlayerController.capped(s(30), s(30)), s(30) - const Duration(milliseconds: 1));
+    });
+
+    test('a position inside the window, or an unknown duration, is left alone', () {
+      expect(HlsVideoPlayerController.capped(s(20), s(30)), s(20));
+      expect(HlsVideoPlayerController.capped(s(20), Duration.zero), s(20));
+    });
+  });
+
   group('up next countdown', () {
     const video = VideoItem(id: 'next', title: 'Next video');
 
