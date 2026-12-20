@@ -493,18 +493,12 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
               child: Row(
                 children: [
                   if (live)
-                    const _Pill(
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.circle, size: 8, color: YtColors.red),
-                          SizedBox(width: 6),
-                          Text(
-                            'LIVE',
-                            style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w500),
-                          ),
-                        ],
-                      ),
+                    _LiveBadge(
+                      behind: ref.watch(behindLiveProvider),
+                      onGoLive: () {
+                        ref.read(playerServiceProvider).goLive();
+                        _scheduleHide();
+                      },
                     )
                   else
                     Text(
@@ -753,6 +747,50 @@ class _UpNextOverlayState extends ConsumerState<_UpNextOverlay> with SingleTicke
       ),
     );
   }
+}
+
+/// YouTube's LIVE badge: a red dot at the live edge; a grey one once the stream has fallen behind, and then a tap
+/// jumps back to live (docs/playback.md).
+class _LiveBadge extends StatelessWidget {
+  const _LiveBadge({required this.behind, required this.onGoLive});
+
+  final bool behind;
+  final VoidCallback onGoLive;
+
+  static const _grey = Color(0xFFAAAAAA);
+
+  @override
+  Widget build(BuildContext context) => FocusHighlight(
+    radius: 14,
+    child: Semantics(
+      button: behind,
+      label: behind ? 'Go to live' : 'Live',
+      excludeSemantics: true,
+      child: Material(
+        color: Colors.black.withValues(alpha: 0.6),
+        borderRadius: BorderRadius.circular(14),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          // At the live edge there's nothing to do (and nothing to focus).
+          onTap: behind ? onGoLive : null,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.circle, size: 8, color: behind ? _grey : YtColors.red),
+                const SizedBox(width: 6),
+                Text(
+                  'LIVE',
+                  style: TextStyle(color: behind ? _grey : Colors.white, fontSize: 12, fontWeight: FontWeight.w500),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 class _Pill extends StatelessWidget {

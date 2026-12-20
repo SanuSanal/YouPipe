@@ -43,6 +43,10 @@
   - The VTT track is set on the controller (`WebVTTCaptionFile`) and drawn by `CaptionOverlay` (white on 75% black).
   - Auto-generated tracks carry karaoke markup (`word<00:00:15.080><c> next</c>`), which `cleanVtt` strips first; otherwise it shows as text.
   - The chosen language carries over to the next videos (`captionLang`); the manual track is preferred over the auto-generated one.
+- **Live streams:** a LIVE badge takes the place of the time, and there's no seek bar.
+  - **Behind live (2026-12-20):** like YouTube's, the badge's dot is red at the live edge and turns grey once the stream is more than 10 s behind (`VideoPlayerService.behindLive`, `behindLiveProvider`). A tap on the grey badge goes back to live (`goLive`) and plays.
+  - **How far behind** is measured on the wall clock (`LiveLag`): video_player can't say where the live edge is (its duration is read once, and a sliding window keeps the position roughly still). Every second the stream doesn't advance (paused, rebuffering, re-opening) adds a second; playing faster than 1× wins time back, down to zero. A paused player sends no updates, so a 1 s timer also checks. Counting starts at the first frame played.
+  - **Going live re-opens the stream** from the same (cached) HLS URL with no start point, keeping the video info and speed. ExoPlayer starts a fresh live playlist at the live edge; a seek can't get there, because it stops at the stale duration. Opening with no start point resets the lag; a recovery or a quality change resumes where the stream was, so it stays behind.
 - **Chapters and storyboards** come from video info. The seek bar shows chapter gaps, and the storyboard frame and chapter title while dragging.
 - **Speed:** 0.25–2×. Hold the video for 2× while held.
 - **Sleep timer:** 10–60 min, or the end of the video. "End of video" sets `VideoPlayerService.stopAtEnd`, and `PlaybackController._onCompleted` then stops there instead of going on to the queue or Autoplay (until 2026-11-25 the next video started anyway). Pauses go through `VideoPlayerService.pause()`.

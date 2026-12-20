@@ -470,6 +470,15 @@ final currentInfoProvider = Provider<VideoInfo?>((ref) {
   return svc.info.value;
 });
 
+/// The live stream has fallen behind its live edge (the LIVE badge goes grey; see [VideoPlayerService.goLive]).
+final behindLiveProvider = Provider<bool>((ref) {
+  final svc = ref.watch(playerServiceProvider);
+  void changed() => ref.invalidateSelf();
+  svc.behindLive.addListener(changed);
+  ref.onDispose(() => svc.behindLive.removeListener(changed));
+  return svc.behindLive.value;
+});
+
 final playerErrorProvider = Provider<Object?>((ref) {
   final svc = ref.watch(playerServiceProvider);
   void changed() => ref.invalidateSelf();

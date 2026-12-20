@@ -52,6 +52,43 @@ class HlsVideoPlayerController extends VideoPlayerController {
       super.seekTo(position > value.duration ? capped(position, value.duration) : position);
 }
 
+/// How far a live stream has fallen behind its live edge (docs/playback.md, "Live streams").
+///
+/// video_player can't say where the live edge is: the duration it reports is read once, and a sliding window keeps
+/// the position roughly still. So the lag is measured on the wall clock: every second the stream isn't advancing
+/// (paused, rebuffering, re-opening) adds a second, and playing faster than 1x wins time back, down to zero. It
+/// starts counting at the first frame played; the stream opens at the live edge.
+@visibleForTesting
+class LiveLag {
+  Duration lag = Duration.zero;
+  DateTime? _at;
+  bool _advancing = false;
+  double _speed = 1;
+  bool _started = false;
+
+  /// Accounts for the time since the last update, then records the stream's state as of [now].
+  void update(DateTime now, {required bool advancing, required double speed}) {
+    final at = _at;
+    if (at != null && _started) {
+      final dt = now.difference(at);
+      final next = lag + (_advancing ? dt * (1 - _speed) : dt);
+      lag = next.isNegative ? Duration.zero : next;
+    }
+    if (advancing) _started = true;
+    _at = now;
+    _advancing = advancing;
+    _speed = speed;
+  }
+
+  void reset() {
+    lag = Duration.zero;
+    _at = null;
+    _advancing = false;
+    _speed = 1;
+    _started = false;
+  }
+}
+
 /// The one video player of the app (docs/playback.md): ExoPlayer through `video_player`, fed a local DASH manifest
 /// (HD), YouTube's muxed 360p stream, a live HLS playlist, or a downloaded file. It keeps playing in the background,
 /// and [YouPipeAudioHandler] mirrors it to the media notification.
@@ -86,6 +123,13 @@ class VideoPlayerService {
   VoidCallback? onNext;
   VoidCallback? onPrevious;
   Future<void> Function()? onStop;
+
+  /// A live stream has fallen more than [liveBehindAfter] behind its live edge; the LIVE badge goes grey and a tap
+  /// on it calls [goLive].
+  final behindLive = ValueNotifier<bool>(false);
+  static const liveBehindAfter = Duration(seconds: 10);
+  final _liveLag = LiveLag();
+  Timer? _liveTick;
 
   int _loads = 0;
 
@@ -220,6 +264,7 @@ class VideoPlayerService {
     double speed = 1,
     bool recovering = false,
     int recoveries = 0,
+    bool keepInfo = false,
   }) async {
     final load = ++_loads;
     if (maxHeight != null) this.maxHeight = maxHeight;
@@ -227,7 +272,13 @@ class VideoPlayerService {
     error.value = null;
     _failure = null;
     videoId.value = id;
-    if (!recovering) info.value = null;
+    if (!recovering && !keepInfo) info.value = null;
+    // Opened with no start point, a live stream starts at its live edge. A recovery or a quality change resumes where
+    // the stream was, so it stays behind (the time the re-open takes adds to the lag).
+    if (start == Duration.zero) {
+      _liveLag.reset();
+      behindLive.value = false;
+    }
     // The session keeps "playing" while the video loads, so a video started in the background (autoplay, a
     // recovery) keeps the foreground service.
     final wasPlaying = sessionPlaying;
@@ -296,7 +347,12 @@ class VideoPlayerService {
         }
         _updateIntent(c, load);
         _report();
+        if (s == VideoSource.hls && i.isLive) _trackLiveLag(c, load);
       });
+      if (s == VideoSource.hls && i.isLive) {
+        // A paused player sends no updates, so the lag is also checked every second.
+        _liveTick = Timer.periodic(const Duration(seconds: 1), (_) => _trackLiveLag(c, load));
+      }
       _report();
       if (speed != 1) await c.setPlaybackSpeed(speed);
       if (start > Duration.zero) await c.seekTo(start);
@@ -414,6 +470,27 @@ class VideoPlayerService {
     return (c, i.muxedUrl == null ? VideoSource.hls : VideoSource.muxed);
   }
 
+  void _trackLiveLag(VideoPlayerController c, int load) {
+    if (load != _loads) return;
+    final v = c.value;
+    _liveLag.update(
+      DateTime.now(),
+      advancing: v.isInitialized && v.isPlaying && !v.isBuffering && !v.hasError,
+      speed: v.playbackSpeed,
+    );
+    behindLive.value = _liveLag.lag > liveBehindAfter;
+  }
+
+  /// Jumps a live stream back to its live edge and plays, like a tap on YouTube's grey LIVE badge. video_player
+  /// can't seek to the live edge (its duration is stale), but ExoPlayer starts a freshly opened live playlist there,
+  /// so the stream is re-opened from the same URL.
+  Future<void> goLive() async {
+    final id = videoId.value;
+    final c = controller.value;
+    if (id == null || source != VideoSource.hls || !(info.value?.isLive ?? false)) return;
+    await open(id, speed: c?.value.playbackSpeed ?? 1, keepInfo: true);
+  }
+
   /// Re-opens the current video at another quality, keeping position, speed and play state.
   Future<void> setMaxHeight(int height) async {
     final id = videoId.value;
@@ -430,6 +507,8 @@ class VideoPlayerService {
   }
 
   Future<void> _release() async {
+    _liveTick?.cancel();
+    _liveTick = null;
     final c = controller.value;
     controller.value = null;
     source = null;
@@ -443,6 +522,8 @@ class VideoPlayerService {
     error.value = null;
     _clearHolds();
     _keepAwake(false);
+    _liveLag.reset();
+    behindLive.value = false;
     await _release();
     await handler?.cleared();
   }

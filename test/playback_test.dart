@@ -38,6 +38,54 @@ void main() {
     });
   });
 
+  group('live lag', () {
+    final t0 = DateTime(2026, 12, 20, 12);
+    DateTime at(int seconds) => t0.add(Duration(seconds: seconds));
+
+    test('a pause adds its length; playing at 1x keeps the lag', () {
+      final lag = LiveLag()
+        ..update(at(0), advancing: true, speed: 1)
+        ..update(at(30), advancing: false, speed: 1);
+      expect(lag.lag, Duration.zero);
+      lag
+        ..update(at(50), advancing: true, speed: 1)
+        ..update(at(80), advancing: true, speed: 1);
+      expect(lag.lag, const Duration(seconds: 20));
+    });
+
+    test('loading before the first frame is not lag (the stream opens at the live edge)', () {
+      final lag = LiveLag()
+        ..update(at(0), advancing: false, speed: 1)
+        ..update(at(5), advancing: true, speed: 1)
+        ..update(at(10), advancing: true, speed: 1);
+      expect(lag.lag, Duration.zero);
+    });
+
+    test('playing faster wins time back, down to zero', () {
+      final lag = LiveLag()
+        ..update(at(0), advancing: true, speed: 1)
+        ..update(at(0), advancing: false, speed: 1)
+        ..update(at(10), advancing: true, speed: 2)
+        ..update(at(14), advancing: true, speed: 2);
+      expect(lag.lag, const Duration(seconds: 6));
+      lag.update(at(30), advancing: true, speed: 1);
+      expect(lag.lag, Duration.zero);
+    });
+
+    test('reset starts over at the live edge', () {
+      final lag = LiveLag()
+        ..update(at(0), advancing: true, speed: 1)
+        ..update(at(0), advancing: false, speed: 1)
+        ..update(at(60), advancing: false, speed: 1);
+      expect(lag.lag, const Duration(minutes: 1));
+      lag
+        ..reset()
+        ..update(at(70), advancing: false, speed: 1)
+        ..update(at(80), advancing: false, speed: 1);
+      expect(lag.lag, Duration.zero);
+    });
+  });
+
   group('up next countdown', () {
     const video = VideoItem(id: 'next', title: 'Next video');
 

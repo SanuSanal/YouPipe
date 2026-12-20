@@ -13,6 +13,7 @@
 | 2 | Shorts tab and pages | Yes |
 | 2 | Comments in Dart (avatars, Top/Newest, replies) | Yes |
 | 2 | Captions, chapters, storyboard previews, speed, loop, sleep timer, quality sheet, 2× hold, double-tap seek | Yes |
+| 2 | Live streams: the LIVE badge goes grey when behind, a tap goes back to live (2026-12-20, playback.md) | Android 13 emulator, 2026-12-20: grey after a 15 s pause and after resuming, red again after a tap (re-open 0.65 s); not yet on the phone |
 | 2 | SponsorBlock (all categories), Return YouTube Dislike | Yes (sponsor skipped with Undo, segments on the seek bar) |
 | 3 | Downloads (WorkManager + MediaMuxer, offline playback) | Yes: 480p (73 MB in 30 s, muxed), offline playback, retry |
 | 3 | Subscriptions import/export (Takeout, NewPipe) | Unit-tested; the user is trying the file picker |
