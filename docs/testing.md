@@ -27,7 +27,7 @@ flutter test --tags live --run-skipped   # hits the real InnerTube API (smoke te
 - **AVDs** (created 2026-10-04):
   - `YouPipe_TV`: Google TV, Android 16, 1080p (`system-images;android-36;google-tv;x86_64`). The older API 30 TV image is 32-bit x86, which Flutter can't run on.
   - `YouPipe_Tablet`: Pixel C, Android 13 (`system-images;android-33;google_apis;x86_64`), 1280×900 dp.
-  - `YouPipe_Phone`: Pixel 5, Android 13 (`system-images;android-33;google_apis;x86_64`), 1080×2340; created 2026-12-20, when the TV and tablet AVDs were found deleted (recreate them with `avdmanager create avd` from the images above). Live streams play there (HLS), so the LIVE badge can be tried without the phone.
+  - **None are kept now:** the TV and tablet AVDs were found deleted on 2026-12-20, and the phone AVD made that day was deleted after use. Recreate one from the installed images, e.g. `avdmanager create avd -n YouPipe_Phone -k "system-images;android-33;google_apis;x86_64" -d pixel_5` (there's no `pixel_6` profile). Live streams play on it (HLS), so the LIVE badge can be tried without the phone.
   - Start: `emulator -avd YouPipe_TV -no-snapshot-save` (it's `emulator-5554`; pass `-s` to adb when the phone is connected too).
 - **Install the `x86_64` split** of the release build (`build/app/outputs/flutter-apk/app-x86_64-release.apk`).
 - **The remote:** `adb shell input keyevent KEYCODE_DPAD_UP|DOWN|LEFT|RIGHT|DPAD_CENTER|BACK|MEDIA_PLAY_PAUSE`; text with `adb shell input text`.
