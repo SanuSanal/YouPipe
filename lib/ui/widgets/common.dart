@@ -30,16 +30,23 @@ class YtImage extends StatelessWidget {
     final placeholder = ColoredBox(color: context.yt.skeleton);
     final dpr = MediaQuery.devicePixelRatioOf(context);
     final u = url;
+    Widget networkImage(String url, double? logicalWidth) {
+      final pixelWidth = logicalWidth != null && logicalWidth.isFinite ? (logicalWidth * dpr).ceil() : 0;
+      return CachedNetworkImage(
+        imageUrl: url,
+        fit: fit,
+        memCacheWidth: pixelWidth > 0 ? pixelWidth : null,
+        fadeInDuration: const Duration(milliseconds: 120),
+        placeholder: (_, _) => placeholder,
+        errorWidget: (_, _, _) => placeholder,
+      );
+    }
+
     Widget image = u == null
         ? placeholder
-        : CachedNetworkImage(
-            imageUrl: u,
-            fit: fit,
-            memCacheWidth: width == null ? null : (width! * dpr).round(),
-            fadeInDuration: const Duration(milliseconds: 120),
-            placeholder: (_, _) => placeholder,
-            errorWidget: (_, _, _) => placeholder,
-          );
+        : width != null
+        ? networkImage(u, width)
+        : LayoutBuilder(builder: (_, constraints) => networkImage(u, constraints.maxWidth));
     if (circle) {
       image = ClipOval(child: image);
     } else if (radius > 0) {

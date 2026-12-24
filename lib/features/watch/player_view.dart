@@ -339,28 +339,31 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
                     child: CircularProgressIndicator(strokeWidth: 3, color: Colors.white),
                   ),
                 ),
-              if (c != null && c.value.isInitialized)
-                ValueListenableBuilder<VideoPlayerValue>(
-                  valueListenable: c,
-                  builder: (context, v, _) => Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      if (v.isBuffering && !barsShown)
-                        const Center(child: CircularProgressIndicator(strokeWidth: 3, color: Colors.white)),
-                      AnimatedOpacity(
-                        opacity: controlsShown ? 1 : 0,
-                        duration: const Duration(milliseconds: 200),
-                        // Hidden controls take neither taps nor focus.
-                        child: IgnorePointer(
-                          ignoring: !controlsShown,
-                          child: ExcludeFocus(excluding: !controlsShown, child: _controls(c, v)),
-                        ),
+              if (c != null && c.value.isInitialized) ...[
+                if (!barsShown)
+                  ValueListenableBuilder<VideoPlayerValue>(
+                    valueListenable: c,
+                    child: const Center(child: CircularProgressIndicator(strokeWidth: 3, color: Colors.white)),
+                    builder: (_, value, spinner) => value.isBuffering ? spinner! : const SizedBox.shrink(),
+                  ),
+                AnimatedOpacity(
+                  opacity: controlsShown ? 1 : 0,
+                  duration: const Duration(milliseconds: 200),
+                  child: IgnorePointer(
+                    ignoring: !controlsShown,
+                    child: ExcludeFocus(
+                      excluding: !controlsShown,
+                      child: ValueListenableBuilder<VideoPlayerValue>(
+                        // Keep the fade-out, but stop updating the hidden controls on playback ticks.
+                        valueListenable: controlsShown ? c : AlwaysStoppedAnimation(c.value),
+                        builder: (_, value, _) => _controls(c, value),
                       ),
-                      if (!_visible && !widget.fullscreen)
-                        Positioned(left: 0, right: 0, bottom: 0, child: SeekBar(controller: c, minimal: true)),
-                    ],
+                    ),
                   ),
                 ),
+                if (!_visible && !widget.fullscreen)
+                  Positioned(left: 0, right: 0, bottom: 0, child: SeekBar(controller: c, minimal: true)),
+              ],
               if (_seekSide != 0) _SeekRipple(side: _seekSide, seconds: _seekSeconds),
               if (_boost || _flash != null)
                 Positioned(

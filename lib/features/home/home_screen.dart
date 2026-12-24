@@ -20,7 +20,7 @@ class HomeScreen extends ConsumerWidget {
     final chip = ref.watch(homeChipProvider);
     final shorts = ref.watch(homeShortsProvider).value ?? const <VideoItem>[];
     final hasHistory = (ref.watch(historyProvider).value ?? const []).isNotEmpty;
-    final hasSubs = (ref.watch(subscriptionsProvider).value ?? const []).isNotEmpty;
+    final hasSubs = ref.watch(subscriptionsProvider.select((state) => state.value?.isNotEmpty ?? false));
     final chips = [
       for (final c in HomeChip.defaults)
         if (c.kind != HomeChipKind.subscriptions || hasSubs) c,

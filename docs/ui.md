@@ -81,7 +81,7 @@ Both themes follow the device setting by default (Settings → Appearance). Read
 - **Feed grids:**
   - `feedColumns`: 1 below 600 dp; on tablets 2 across in portrait and 3 in landscape (from 900 dp wide; a narrower landscape window keeps 2), like YouTube's tablet app (2026-11-25; before, it went by width alone, up to 4). TVs always get 4 across: they report very different widths in dp, and at 6 the thumbnails were too small from the sofa (2026-10-04).
   - `VideoGridSliver` lays videos out (on phones, today's full-width cards); `VideosWithShortsSliver` puts the Shorts shelf after the first grid row (Home, Subscriptions); `FeedSliver` turns search results and channel tabs into grids with Shorts, shelves and rows between (`feedRuns`).
-  - Grid cards (`VideoCard(grid: true)`) have rounded thumbnails decoded at their cell size.
+  - Grid cards (`VideoCard(grid: true)`) have rounded thumbnails. Shared network images use an explicit width or a bounded layout width to size the in-memory decode.
   - Channel and playlist rows in feeds, and row pages (playlist, history, downloads, settings, search suggestions, subscriptions), stay within 840 dp (`MaxContentWidth`).
   - The Shorts grids use a max cell width, so phones keep 2 and 3 across.
 - **Navigation:**
@@ -134,7 +134,7 @@ Both themes follow the device setting by default (Settings → Appearance). Read
   - Previous / play / next. Previous is dimmed and disabled with no video to go back to (playback.md), here and in the mini player.
   - Time, fullscreen, and the seek bar: red, buffered range, chapter gaps, SponsorBlock colours, and a storyboard preview with time and chapter while dragging.
   - Double-tap ±10 s with a ripple; hold for 2× speed.
-  - **Settings sheet:** Quality, Playback speed, Captions, Loop, Sleep timer. It scrolls, since the landscape sheet is shorter than its items.
+  - **Settings sheet:** Quality, Playback speed, Captions, Loop, Sleep timer. The sheet has a compact maximum width, and long values truncate beside their labels. It scrolls on short screens or when text is enlarged.
   - **Lock screen** (`screenLockProvider`, the lock button in the fullscreen top row, not in the settings sheet, so it's one tap away): the controls, double-tap seek, 2× hold, the Up next card and the swipe down out of fullscreen stop working. A touch or Back shows a lock button with "Screen locked / Tap to unlock" for 3 s; tapping it unlocks and shows the controls. Media keys still work. Only the remote's and keyboard's navigation keys (arrows, Select/Enter, Space, Tab) are held back; the volume buttons and every other key go on to Android (until 2026-11-25 the lock claimed every key, which silenced the volume buttons). Leaving fullscreen unlocks.
 - **Shorts:**
   - A vertical pager, black, with the right rail: like, dislike, comments, share, ⋮. The rail's circles are dark (black 30 %) and its labels have a shadow, so they read over bright videos.

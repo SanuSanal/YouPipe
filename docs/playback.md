@@ -1,5 +1,7 @@
 # Playback
 
+When the player controls are hidden, their outer overlay stops reacting to playback-position updates. Visible buffering and the narrow progress bar still track the player independently.
+
 ## Pieces
 
 - **`VideoPlayerService`** (`lib/player/video_player_service.dart`) owns the one `VideoPlayerController`.

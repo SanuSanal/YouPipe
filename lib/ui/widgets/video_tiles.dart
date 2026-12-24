@@ -90,7 +90,7 @@ class VideoCard extends ConsumerWidget {
         fit: StackFit.expand,
         children: [
           // Decoded at the size it's shown (a grid cell on tablets, the screen width on phones).
-          LayoutBuilder(builder: (context, box) => YtImage(video.thumbnailOrDefault, width: box.maxWidth)),
+          YtImage(video.thumbnailOrDefault),
           ThumbnailOverlay(video: video),
         ],
       ),
