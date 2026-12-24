@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 
+import '../../ui/language.dart';
+
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -200,8 +202,8 @@ Widget sponsorBlockSettings(BuildContext context, WidgetRef ref) {
         ),
       ),
       SwitchListTile(
-        title: const Text('Skip sponsors and more'),
-        subtitle: const Text('Community-submitted segments from sponsor.ajay.app'),
+        title: Text(context.vv('Skip sponsors and more')),
+        subtitle: Text(context.vv('Community-submitted segments from sponsor.ajay.app')),
         value: s.enabled,
         onChanged: ctl.setEnabled,
       ),
@@ -218,10 +220,10 @@ Widget sponsorBlockSettings(BuildContext context, WidgetRef ref) {
             trailing: DropdownButton<SbAction>(
               value: s.actions[c] ?? c.defaultAction,
               underline: const SizedBox.shrink(),
-              items: const [
-                DropdownMenuItem(value: SbAction.skip, child: Text('Skip')),
-                DropdownMenuItem(value: SbAction.show, child: Text('Show')),
-                DropdownMenuItem(value: SbAction.off, child: Text('Off')),
+              items: [
+                DropdownMenuItem(value: SbAction.skip, child: Text(context.vv('Skip'))),
+                DropdownMenuItem(value: SbAction.show, child: Text(context.vv('Show'))),
+                DropdownMenuItem(value: SbAction.off, child: Text(context.vv('Off'))),
               ],
               onChanged: (a) {
                 if (a != null) ctl.setAction(c, a);

@@ -2,13 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
+import '../language.dart';
+
 import '../layout.dart';
 import '../navigation.dart';
 import '../theme/yt_theme.dart';
 import 'common.dart';
 
-/// Extra top-bar actions registered by later features (the cast button).
-final topBarExtraActions = <Widget Function(BuildContext)>[];
+final topBarExtraActions = <Widget Function()>[];
 
 /// Keeps the status bar strip filled with the page background once [YtTopBar] has floated away, like YouTube
 /// (otherwise the feed scrolls visibly under the clock and icons).
@@ -32,7 +33,7 @@ class StatusBarScrim extends StatelessWidget {
   );
 }
 
-/// YouTube's top bar: the wordmark on the left, then cast and search on the right. Floats away on scroll. On a TV
+/// The top bar shows the wordmark on the left and search on the right. Floats away on scroll. On a TV
 /// the search box comes first, on the left, and the wordmark moves to the right (docs/ui.md).
 class YtTopBar extends ConsumerWidget {
   const YtTopBar({super.key, this.bottom, this.title});
@@ -55,7 +56,7 @@ class YtTopBar extends ConsumerWidget {
       actions: tv
           ? [title ?? const Wordmark(), const SizedBox(width: 24)]
           : [
-              for (final a in topBarExtraActions) a(context),
+              for (final buildAction in topBarExtraActions) buildAction(),
               IconButton(
                 onPressed: () => openSearch(context, ref),
                 icon: const Icon(Symbols.search, size: 26, weight: 300),
@@ -95,7 +96,7 @@ class _TvSearchBox extends StatelessWidget {
                   children: [
                     Icon(Symbols.search, size: 22, color: c.textSecondary),
                     const SizedBox(width: 12),
-                    Text('Search', style: TextStyle(color: c.textSecondary, fontSize: 16)),
+                    Text(context.vv('Search'), style: TextStyle(color: c.textSecondary, fontSize: 16)),
                   ],
                 ),
               ),

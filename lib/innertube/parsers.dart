@@ -140,7 +140,12 @@ List<ChannelItem> parseGuideSubscriptions(Json data) {
         final id = nav<String>(entry, ['navigationEndpoint', 'browseEndpoint', 'browseId']);
         final name = textOf(entry['formattedTitle']) ?? textOf(entry['title']);
         if (id != null && id.startsWith('UC') && name != null) {
-          out[id] = ChannelItem(id: id, name: name, avatar: _bestImage(entry['thumbnail']));
+          out[id] = ChannelItem(
+            id: id,
+            name: name,
+            avatar: _bestImage(entry['thumbnail']),
+            isLive: _hasLiveBadge(entry) || entry['presentationStyle'] == 'GUIDE_ENTRY_PRESENTATION_STYLE_LIVE',
+          );
         }
       }
       for (final v in o.values) {
@@ -225,14 +230,23 @@ YtItem? _video(Json v) {
   final title = textOf(v['title']) ?? textOf(v['headline']);
   if (id == null || title == null) return null;
   final byline = v['longBylineText'] ?? v['ownerText'] ?? v['shortBylineText'];
-  final length = textOf(v['lengthText']);
+  final length =
+      textOf(v['lengthText']) ??
+      navList(v, ['thumbnailOverlays'])
+          .map((overlay) => nav(overlay, ['thumbnailOverlayTimeStatusRenderer', 'text']))
+          .map(textOf)
+          .nonNulls
+          .where(_durationPattern.hasMatch)
+          .firstOrNull;
   final views = textOf(v['shortViewCountText']) ?? textOf(v['viewCountText']);
   final live =
-      length == null &&
-      (views?.contains('watching') == true ||
-          navList(v, [
-            'badges',
-          ]).any((b) => nav<String>(b, ['metadataBadgeRenderer', 'style']) == 'BADGE_STYLE_TYPE_LIVE_NOW'));
+      _hasLiveBadge(v) ||
+      v['isLiveNow'] == true ||
+      navList(v, ['thumbnailOverlays']).any((overlay) {
+        final status = nav<Json>(overlay, ['thumbnailOverlayTimeStatusRenderer']);
+        return status?['style'] == 'LIVE' || _isLiveLabel(textOf(status?['text']));
+      }) ||
+      (length == null && v['upcomingEventData'] == null && views?.contains('watching') == true);
   // Playlist rows put "views • age" in videoInfo.
   final info = runsOf(v['videoInfo']).map((r) => r['text'] as String? ?? '').where((t) => t.trim().length > 1);
   return VideoItem(
@@ -245,7 +259,7 @@ YtItem? _video(Json v) {
           nav(v, ['channelThumbnail']),
     ),
     thumbnail: _bestImage(v['thumbnail']) ?? 'https://i.ytimg.com/vi/$id/hqdefault.jpg',
-    durationText: length,
+    durationText: live ? null : length,
     viewsText: views ?? info.firstOrNull,
     publishedText: textOf(v['publishedTimeText']) ?? (info.length > 1 ? info.last : null),
     isLive: live,
@@ -277,21 +291,28 @@ YtItem? _lockup(Json v) {
   }
   if (type != null && type != 'LOCKUP_CONTENT_TYPE_VIDEO') return null;
   final image = nav(v, ['contentImage', 'thumbnailViewModel']);
-  final badges = _badgeTexts(image);
-  final duration = badges.where((b) => RegExp(r'^\d+(:\d\d)+$').hasMatch(b)).firstOrNull;
+  final thumbnailBadges = _thumbnailBadges(image);
+  final live =
+      thumbnailBadges.any(
+        (badge) => badge['badgeStyle'] == 'THUMBNAIL_OVERLAY_BADGE_STYLE_LIVE' || _isLiveLabel(badge['text']),
+      ) ||
+      _hasLiveBadge(v);
+  final duration = live
+      ? null
+      : thumbnailBadges.map((badge) => badge['text']).whereType<String>().where(_durationPattern.hasMatch).firstOrNull;
   // The rows' layout varies between experiments ([channel] [views, age], or [channel, views] …), so each part is
   // classified by what it says rather than where it sits.
   String? channel;
   String? views;
   String? age;
-  for (final part in rows.expand((r) => r)) {
+  for (final part in rows.expand((r) => r).expand((t) => t.split(RegExp(r"[•·]")))) {
     final t = part.trim();
     if (t.isEmpty || t.startsWith('#')) continue;
     if (views == null && _viewsPattern.hasMatch(t)) {
       views = t;
     } else if (views == null && _bareCount.hasMatch(t)) {
       // Related videos show "3.6M" next to a play icon.
-      views = '$t views';
+      views = t;
     } else if (age == null && _agePattern.hasMatch(t)) {
       age = longAge(t);
     } else {
@@ -309,11 +330,16 @@ YtItem? _lockup(Json v) {
     durationText: duration,
     viewsText: views,
     publishedText: age,
-    isLive: duration == null && badges.any((b) => b.toUpperCase() == 'LIVE'),
+    isLive: live,
   );
 }
 
-final _viewsPattern = RegExp(r'\b(views?|watching|No views)\b', caseSensitive: false);
+final _durationPattern = RegExp(r'^\d+(?::\d{2})+$');
+
+final _viewsPattern = RegExp(
+  r'^(?:no views|sin visualizaciones|sin vistas)$|^\d[\d.,\s]*(?:[kmb]|mil|millones?)?\s*(?:views?|watching|vistas?|visualizaciones?|reproducciones?|espectadores?)\b|\ben directo\b.*\bviendo\b',
+  caseSensitive: false,
+);
 
 /// YouTube's short ages ("3mo ago", "1y ago", "5d ago") in the long form the rest of the app uses ("3 months ago").
 String longAge(String text) => text.replaceAllMapped(_shortAge, (m) {
@@ -335,8 +361,11 @@ const _shortUnits = {
 };
 
 final _playlistLabel = RegExp(r'^(Playlist|Podcast|Mix|Course|View full playlist|Updated .*)$', caseSensitive: false);
-final _bareCount = RegExp(r'^[\d.,]+[KMB]?$');
-final _agePattern = RegExp(r'\b(ago|Streamed|Premiered|Scheduled)\b', caseSensitive: false);
+final _bareCount = RegExp(r'^[\d.,]+(?:\s*(?:[KMB]|mil|millones?))?$', caseSensitive: false);
+final _agePattern = RegExp(
+  r'\bago\b|^(?:streamed|premiered|scheduled|hace|emitid[oa]|transmitid[oa]|estrenad[oa]|programad[oa])\b',
+  caseSensitive: false,
+);
 
 /// The first `avatarViewModel` picture under [node].
 String? _findAvatar(Object? node) {
@@ -357,14 +386,31 @@ String? _findAvatar(Object? node) {
 }
 
 /// The texts of the badges drawn over a lockup's thumbnail (duration, "LIVE", "12 videos").
-List<String> _badgeTexts(Object? thumbnailViewModel) => [
+List<Json> _thumbnailBadges(Object? thumbnailViewModel) => [
   for (final o in navList(thumbnailViewModel, ['overlays']))
     for (final b in [
       ...navList(o, ['thumbnailBottomOverlayViewModel', 'badges']),
       ...navList(o, ['thumbnailOverlayBadgeViewModel', 'thumbnailBadges']),
     ])
-      ?nav<String>(b, ['thumbnailBadgeViewModel', 'text']),
+      ?nav<Json>(b, ['thumbnailBadgeViewModel']),
 ];
+
+List<String> _badgeTexts(Object? thumbnailViewModel) =>
+    _thumbnailBadges(thumbnailViewModel).map((badge) => badge['text']).whereType<String>().toList();
+
+bool _isLiveLabel(Object? label) => switch (label is String ? label.trim().toUpperCase() : null) {
+  'LIVE' || 'LIVE NOW' || 'EN DIRECTO' || 'EN VIVO' => true,
+  _ => false,
+};
+
+bool _hasLiveBadge(Json model) => navList(model, ['badges']).any(
+  (badge) =>
+      nav<String>(badge, ['metadataBadgeRenderer', 'style']) == 'BADGE_STYLE_TYPE_LIVE_NOW' ||
+      badge.containsKey('liveBroadcastBadgeRenderer'),
+);
+
+bool _headerAvatarIsLive(Object? image) =>
+    nav<String>(image, ['decoratedAvatarViewModel', 'liveData', 'liveBadgeText'])?.isNotEmpty == true;
 
 YtItem? _shortsLockup(Json v) {
   final reel = nav<Json>(v, ['onTap', 'innertubeCommand', 'reelWatchEndpoint']);
@@ -400,6 +446,7 @@ YtItem? _channel(Json v) {
     id: id,
     name: name,
     avatar: _bestImage(v['thumbnail']),
+    isLive: _hasLiveBadge(v) || _headerAvatarIsLive(v['thumbnail']),
     // YouTube puts the @handle in subscriberCountText and the subscriber count in videoCountText.
     subscribersText: [?handle, ?textOf(v['videoCountText'])].join(' • '),
   );
@@ -502,6 +549,59 @@ Paged<YtItem> parseNextRelated(Json data) {
   return Paged(parseItems(secondary), findContinuation(secondary));
 }
 
+/// Reads chapter markers from the watch response, preferring the creator's chapters to automatic ones.
+List<Chapter> parseWatchChapters(Json data) {
+  final bar = nav(data, [
+    'playerOverlays',
+    'playerOverlayRenderer',
+    'decoratedPlayerBarRenderer',
+    'decoratedPlayerBarRenderer',
+    'playerBar',
+  ]);
+  final markers = navList(bar, ['multiMarkersPlayerBarRenderer', 'markersMap']);
+  final panels = navList(data, ['engagementPanels']);
+
+  int? number(Object? value) => switch (value) {
+    final num n when n.isFinite => n.round(),
+    final String text => int.tryParse(text),
+    _ => null,
+  };
+  List<Chapter> parseMarkers(List<Json> entries, {bool panel = false}) {
+    final chapters = <Chapter>[];
+    for (final entry in entries) {
+      final marker = nav<Json>(entry, [panel ? 'macroMarkersListItemRenderer' : 'chapterRenderer']);
+      if (marker == null) continue;
+      final title = textOf(marker['title'])?.trim();
+      final millis = number(marker['timeRangeStartMillis']);
+      final seconds = number(nav(marker, ['onTap', 'watchEndpoint', 'startTimeSeconds']));
+      final start = switch ((millis, seconds)) {
+        (final int ms, _) => Duration(milliseconds: ms),
+        (_, final int s) => Duration(seconds: s),
+        _ => parseDuration(textOf(marker['timeDescription'])),
+      };
+      if (title == null || start == null) continue;
+      chapters.add(Chapter(title, start, _bestImage(marker['thumbnail'])));
+    }
+    return normalizeChapters(chapters);
+  }
+
+  for (final (key, panelId) in [
+    ('DESCRIPTION_CHAPTERS', 'engagement-panel-macro-markers-description-chapters'),
+    ('AUTO_CHAPTERS', 'engagement-panel-macro-markers-auto-chapters'),
+  ]) {
+    final entry = markers.where((marker) => marker['key'] == key).firstOrNull;
+    final fromBar = parseMarkers(navList(entry, ['value', 'chapters']));
+    if (fromBar.isNotEmpty) return fromBar;
+    for (final wrapper in panels) {
+      final panel = nav<Json>(wrapper, ['engagementPanelSectionListRenderer']);
+      if (panel?['targetId'] != panelId) continue;
+      final chapters = parseMarkers(navList(panel, ['content', 'macroMarkersListRenderer', 'contents']), panel: true);
+      if (chapters.isNotEmpty) return chapters;
+    }
+  }
+  return parseMarkers(navList(bar, ['chapteredPlayerBarRenderer', 'chapters']));
+}
+
 List<String> _metadataParts(Object? viewModel) => navList(viewModel, [
   'metadata',
   'contentMetadataViewModel',
@@ -517,12 +617,110 @@ ChannelItem? _officialCard(Json v) {
     id: id,
     name: name,
     avatar: _bestImage(nav(header, ['image', 'contentPreviewImageViewModel', 'image'])),
+    isLive: _headerAvatarIsLive(header?['image']),
     // Rows: [@handle] [subscribers, videos].
     subscribersText: _metadataParts(header).where((p) => !p.contains('video')).join(' • '),
   );
 }
 
+Iterable<Json> _channelNodes(Object? root, String key) sync* {
+  if (root is Json) {
+    final value = root[key];
+    if (value is Json) yield value;
+    for (final child in root.values) {
+      yield* _channelNodes(child, key);
+    }
+  } else if (root is List) {
+    for (final child in root) {
+      yield* _channelNodes(child, key);
+    }
+  }
+}
+
+ChannelBell? _channelBell(String? value) => switch (value) {
+  'NOTIFICATIONS_ACTIVE' || 'SUBSCRIPTION_NOTIFICATION_STATE_ALL' => ChannelBell.all,
+  'NOTIFICATIONS_NONE' || 'SUBSCRIPTION_NOTIFICATION_STATE_OCCASIONAL' => ChannelBell.personalized,
+  'NOTIFICATIONS_OFF' ||
+  'SUBSCRIPTION_NOTIFICATION_STATE_NONE' ||
+  'SUBSCRIPTION_NOTIFICATION_STATE_OFF' => ChannelBell.none,
+  _ => null,
+};
+
+ChannelSubscription? parseChannelSubscription(Json data, String id) {
+  final header = data['header'];
+  Json? button(String key) => _channelNodes(header, key).where((node) => node['channelId'] == id).firstOrNull;
+  final modern = button('subscribeButtonViewModel');
+  final legacy = button('subscribeButtonRenderer');
+  final model = modern ?? legacy;
+  if (model == null) return null;
+  final mutations = navList(data, ['frameworkUpdates', 'entityBatchUpdate', 'mutations']);
+  Json? entity(Object? key, String type) {
+    if (key is! String) return null;
+    for (final mutation in mutations.reversed) {
+      final payload = nav<Json>(mutation, ['payload', type]);
+      if (payload != null && (mutation['entityKey'] == key || payload['key'] == key)) return payload;
+    }
+    return null;
+  }
+
+  final subscribed =
+      nav<bool>(entity(modern?['stateEntityStoreKey'] ?? legacy?['subscribedEntityKey'], 'subscriptionStateEntity'), [
+        'subscribed',
+      ]) ??
+      nav<bool>(legacy, ['subscribed']);
+  if (subscribed == null) return null;
+
+  final toggle = _channelNodes(legacy, 'subscriptionNotificationToggleButtonRenderer').firstOrNull;
+  final selectedToggle = navList(toggle, [
+    'states',
+  ]).where((state) => state['stateId'] == toggle?['currentStateId']).firstOrNull;
+  var selected =
+      _channelBell(
+        nav<String>(
+          entity(
+            nav<String>(modern, ['notificationStateEntityStoreKeys', 'subsNotificationStateKey']),
+            'subscriptionNotificationStateEntity',
+          ),
+          ['state'],
+        ),
+      ) ??
+      _channelBell(nav<String>(selectedToggle, ['state', 'buttonRenderer', 'icon', 'iconType']));
+  final options = <ChannelBell, String>{};
+  if (subscribed && modern?['disableNotificationBell'] != true && legacy?['showPreferences'] != false) {
+    final menu = modern?['onShowSubscriptionOptions'] ?? toggle;
+    for (final (key, modernItem) in [('listItemViewModel', true), ('menuServiceItemRenderer', false)]) {
+      for (final item in _channelNodes(menu, key)) {
+        final mode = _channelBell(
+          nav<String>(
+            item,
+            modernItem ? ['leadingImage', 'sources', 0, 'clientResource', 'imageName'] : ['icon', 'iconType'],
+          ),
+        );
+        final action = _channelNodes(item, 'modifyChannelNotificationPreferenceEndpoint').firstOrNull;
+        final params = nav<String>(action, ['params']);
+        if (mode == null || params == null || params.isEmpty || item['isDisabled'] == true) continue;
+        options[mode] = params;
+        if (item['isSelected'] == true) selected ??= mode;
+      }
+    }
+  }
+  String? actionParams(String key) => _channelNodes(model, key)
+      .where((endpoint) => nav<List>(endpoint, ['channelIds'])?.contains(id) == true)
+      .map((endpoint) => nav<String>(endpoint, ['params']))
+      .nonNulls
+      .firstOrNull;
+  return ChannelSubscription(
+    subscribed: subscribed,
+    canSubscribe: modern?['disableSubscribeButton'] != true && legacy?['enabled'] != false,
+    bell: options.isEmpty ? null : selected,
+    bellOptions: options,
+    subscribeParams: actionParams('subscribeEndpoint'),
+    unsubscribeParams: actionParams('unsubscribeEndpoint'),
+  );
+}
+
 ChannelPage parseChannel(Json data, String id) {
+  id = nav<String>(data, ['metadata', 'channelMetadataRenderer', 'externalId']) ?? id;
   final header = nav<Json>(data, ['header', 'pageHeaderRenderer']);
   final view = nav<Json>(header, ['content', 'pageHeaderViewModel']);
   final parts = _metadataParts(view);
@@ -549,6 +747,8 @@ ChannelPage parseChannel(Json data, String id) {
         nav<String>(data, ['metadata', 'channelMetadataRenderer', 'description']),
     tabs: tabs,
     sortChips: parseSortChips(selectedContent),
+    subscription: parseChannelSubscription(data, id),
+    isLive: _headerAvatarIsLive(view?['image']),
     content: FeedPage(parseFeed(selectedContent), findContinuation(selectedContent)),
   );
 }
@@ -657,10 +857,12 @@ CommentsPage parseComments(Json data) {
   final comments = <CommentData>[];
   String? next;
   String? count;
+  String? createParams;
   var sorts = <SortChip>[];
   void item(Json it) {
     final header = nav<Json>(it, ['commentsHeaderRenderer']);
     if (header != null) {
+      createParams = _commentCommandParam(header['createRenderer'], 'createCommentParams');
       count = runsOf(header['countText']).map((r) => r['text']).firstOrNull as String?;
       sorts = [
         for (final s in navList(header, ['sortMenu', 'sortFilterSubMenuRenderer', 'subMenuItems']))
@@ -694,15 +896,55 @@ CommentsPage parseComments(Json data) {
       }
     }
   }
-  return CommentsPage(comments, next, count: count, sorts: sorts);
+  return CommentsPage(comments, next, count: count, sorts: sorts, createParams: createParams);
 }
 
-CommentData? _comment(Json vm, Map<String, Json> entities, Json? thread) {
+String? _commentCommandParam(Object? node, String key) {
+  if (node is Json) {
+    final value = node[key];
+    if (value is String && value.isNotEmpty) return value;
+    if (key == 'actions' && value is List && value.length == 1) {
+      final action = value.single;
+      if (action is String && action.isNotEmpty) return action;
+    }
+  }
+  final children = switch (node) {
+    Json() => node.values,
+    List() => node,
+    _ => const [],
+  };
+  for (final child in children) {
+    final value = _commentCommandParam(child, key);
+    if (value != null) return value;
+  }
+  return null;
+}
+
+/// The new comment entity returned by a successful write, when YouTube includes it.
+CommentData? parseCreatedComment(Json data, String text) {
+  for (final mutation in navList(data, ['frameworkUpdates', 'entityBatchUpdate', 'mutations'])) {
+    final entity = nav<Json>(mutation, ['payload', 'commentEntityPayload']);
+    final id = nav<String>(entity, ['properties', 'commentId']);
+    if (entity == null ||
+        id == null ||
+        id.isEmpty ||
+        nav<String>(entity, ['properties', 'content', 'content']) != text) {
+      continue;
+    }
+    return _comment({'commentKey': id}, {id: entity}, null, createdByUser: true);
+  }
+  return null;
+}
+
+CommentData? _comment(Json vm, Map<String, Json> entities, Json? thread, {bool createdByUser = false}) {
   final entity = entities[vm['commentKey']];
   if (entity == null) return null;
   final toolbarState = entities[vm['toolbarStateKey']];
+  final toolbar = entities[vm['toolbarSurfaceKey']];
   final props = nav<Json>(entity, ['properties']);
   final author = nav<Json>(entity, ['author']);
+  final isOwn = createdByUser || author?['isCurrentUser'] == true;
+  final menu = toolbar?['menuCommand'] ?? vm['menu'];
   final replies = nav<Json>(thread, ['replies', 'commentRepliesRenderer']);
   final replyCount = int.tryParse((nav<String>(entity, ['toolbar', 'replyCount']) ?? '').replaceAll(',', '')) ?? 0;
   return CommentData(
@@ -715,10 +957,126 @@ CommentData? _comment(Json vm, Map<String, Json> entities, Json? thread) {
     likes: nav<String>(entity, ['toolbar', 'likeCountNotliked']),
     replyCount: replyCount,
     repliesToken: replies == null ? null : findContinuation(replies),
+    replyParams: _commentCommandParam(toolbar?['replyCommand'] ?? vm['replyCommand'], 'createReplyParams'),
+    isOwn: isOwn,
+    editParams: isOwn ? _commentCommandParam(menu, 'updateCommentParams') : null,
+    deleteAction: isOwn ? _deleteCommentAction(menu) : null,
+    // Signed-out WEB responses may omit the menu. YouTube checks availability when the comment opens there.
+    canReport: !isOwn && (menu == null || _hasCommentReport(menu)),
     pinnedText: vm['pinnedText'] as String?,
     hearted: toolbarState?['heartState'] == 'TOOLBAR_HEART_STATE_HEARTED',
     isCreator: nav<bool>(author, ['isCreator']) ?? false,
     verified: nav<bool>(author, ['isVerified']) ?? false,
+  );
+}
+
+String? _deleteCommentAction(Object? menu) {
+  final items = navList(menu, ['innertubeCommand', 'menuEndpoint', 'menu', 'menuRenderer', 'items']);
+  for (final item in items) {
+    final icon = _commentCommandParam(item, 'iconType');
+    if (icon == 'DELETE' || icon == 'TRASH') {
+      return _commentCommandParam(item, 'action') ?? _commentCommandParam(item, 'actions');
+    }
+  }
+  return null;
+}
+
+bool _hasCommentReport(Object? menu) {
+  final items = navList(menu, ['innertubeCommand', 'menuEndpoint', 'menu', 'menuRenderer', 'items']);
+  return (items.isEmpty ? [menu] : items).any(
+    (item) => _commentCommandParam(item, 'tag') == 'PAabuse_report' || _commentCommandParam(item, 'iconType') == 'FLAG',
+  );
+}
+
+bool commentRemovalConfirmed(Json data, String id) {
+  for (final key in ['actions', 'onResponseReceivedActions', 'onResponseReceivedEndpoints']) {
+    for (final action in navList(data, [key])) {
+      if (nav<String>(action, ['removeCommentAction', 'commentId']) == id) return true;
+    }
+  }
+  return false;
+}
+
+Paged<YouTubeNotice> parseNotifications(Json data) {
+  final notices = <YouTubeNotice>[];
+  final seen = <String>{};
+  String? continuation;
+  void visit(Object? node) {
+    if (node is List) {
+      for (final child in node) {
+        visit(child);
+      }
+    } else if (node is Json) {
+      continuation ??= nav<String>(node, [
+        'continuationItemRenderer',
+        'continuationEndpoint',
+        'continuationCommand',
+        'token',
+      ]);
+      final renderer = nav<Json>(node, ['notificationRenderer']);
+      if (renderer == null) {
+        for (final child in node.values) {
+          visit(child);
+        }
+        return;
+      }
+      final message = textOf(renderer['shortMessage']);
+      if (message == null || message.isEmpty) return;
+      final endpoint = renderer['navigationEndpoint'];
+      final url = nav<String>(endpoint, ['commandMetadata', 'webCommandMetadata', 'url']);
+      final path = url == null ? const <String>[] : Uri.tryParse(url)?.pathSegments ?? const <String>[];
+      final shortUrlId = path.length >= 2 && path.first == 'shorts' ? path[1] : null;
+      final reelId = nav<String>(endpoint, ['reelWatchEndpoint', 'videoId']);
+      final videoId = reelId ?? shortUrlId ?? nav<String>(endpoint, ['watchEndpoint', 'videoId']);
+      final time = textOf(renderer['sentTimeText']);
+      final id =
+          nav<String>(renderer, ['notificationId']) ??
+          nav<String>(renderer, ['recordClickEndpoint', 'recordNotificationInteractionsEndpoint', 'notificationId']) ??
+          nav<String>(renderer, ['trackingParams']) ??
+          '$videoId|$message|$time';
+      if (!seen.add(id)) return;
+      notices.add(
+        YouTubeNotice(
+          id: id,
+          message: message,
+          time: time,
+          image: _bestImage(renderer['videoThumbnail']) ?? _bestImage(renderer['thumbnail']),
+          channelAvatar: _bestImage(renderer['thumbnail']),
+          videoId: videoId,
+          isShort: reelId != null || shortUrlId != null,
+          unread: renderer['read'] != true,
+        ),
+      );
+    }
+  }
+
+  visit(data['actions']);
+  visit(data['onResponseReceivedActions']);
+  visit(data['onResponseReceivedEndpoints']);
+  visit(data['continuationContents']);
+  return Paged(notices, continuation);
+}
+
+/// Metadata for an inbox video that is missing from the current subscriptions page.
+VideoItem? parseNotificationVideo(Json data, String videoId) {
+  final items = nav<List<dynamic>>(data, ['contents', 'twoColumnWatchNextResults', 'results', 'results', 'contents']);
+  if (items == null) return null;
+  String? title;
+  Json? owner;
+  for (final item in items) {
+    title ??= textOf(nav<Json>(item, ['videoPrimaryInfoRenderer'])?['title']);
+    owner ??= nav<Json>(item, ['videoSecondaryInfoRenderer', 'owner', 'videoOwnerRenderer']);
+  }
+  final channel = textOf(owner?['title']);
+  final channelId =
+      nav<String>(owner, ['navigationEndpoint', 'browseEndpoint', 'browseId']) ?? _channelIdIn(owner?['title']);
+  if (title == null || channel == null || channelId == null) return null;
+  return VideoItem(
+    id: videoId,
+    title: title,
+    channelName: channel,
+    channelId: channelId,
+    channelAvatar: _bestImage(owner?['thumbnail']),
   );
 }
 
@@ -740,4 +1098,63 @@ AccountInfo? parseAccountMenu(Json data) {
     handle: textOf(header['channelHandle']),
     photo: _bestImage(header['accountPhoto']),
   );
+}
+
+List<AccountChannel> parseAccountChannels(Json data) {
+  final channels = <AccountChannel>[];
+  void visit(Object? node) {
+    if (node is List) {
+      for (final child in node) {
+        visit(child);
+      }
+    } else if (node is Json) {
+      final item = node['accountItem'] ?? node['accountItemRenderer'];
+      if (item is! Json) {
+        for (final child in node.values) {
+          visit(child);
+        }
+        return;
+      }
+      final handle = textOf(item['channelHandle']);
+      final name = textOf(item['accountName']) ?? handle;
+      if (name == null || name.trim().isEmpty) return;
+      final tokens =
+          nav<List>(item, ['serviceEndpoint', 'selectActiveIdentityEndpoint', 'supportedTokens']) ?? const [];
+      String? token(String key, String field) {
+        for (final entry in tokens) {
+          final value = nav<String>(entry, [key, field]);
+          if (value != null && value.isNotEmpty) return value;
+        }
+        return null;
+      }
+
+      final syncId = token('datasyncIdToken', 'datasyncIdToken');
+      final delegation = syncId != null && syncId.contains('||') ? syncId.split('||').first : null;
+      final rawId = token('pageIdToken', 'pageId') ?? delegation;
+      final pageId = rawId != null && RegExp(r'^[0-9]+$').hasMatch(rawId) ? rawId : null;
+      final rawUrl = token('accountSigninToken', 'signinUrl');
+      final signInUrl = rawUrl == null ? null : Uri.https('www.youtube.com').resolve(rawUrl);
+      final switchUrl =
+          signInUrl?.scheme == 'https' && signInUrl?.host == 'www.youtube.com' && signInUrl?.path == '/signin'
+          ? signInUrl
+          : null;
+      final index = int.tryParse(signInUrl?.queryParameters['authuser'] ?? '');
+      channels.add(
+        AccountChannel(
+          profile: AccountInfo(name: name, handle: handle, photo: _bestImage(item['accountPhoto'])),
+          details: textOf(item['accountByline']) ?? textOf(item['byline']),
+          selected: item['isSelected'] == true,
+          enabled:
+              item['isDisabled'] != true &&
+              (switchUrl != null || pageId != null || syncId?.startsWith('||') == true || index != null),
+          pageId: pageId,
+          accountIndex: index != null && index >= 0 ? index : null,
+          switchUrl: switchUrl,
+        ),
+      );
+    }
+  }
+
+  visit(data['actions'] ?? data);
+  return channels;
 }

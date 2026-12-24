@@ -7,7 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
 /// Where releases are published (see .github/workflows/release.yml and docs/updates.md).
-const releasesRepo = 'SanuSanal/YouPipe';
+const releasesRepo = String.fromEnvironment('YOUPIPE_REPO', defaultValue: 'SanuSanal/YouPipe');
 const releasesPageUrl = 'https://github.com/$releasesRepo/releases/latest';
 
 /// The installed app, as reported by the platform.
@@ -152,7 +152,7 @@ class UpdateException implements Exception {
 
 /// Checks GitHub Releases for a newer version, downloads the APK for this phone and installs it.
 class Updater {
-  Updater({Dio? dio})
+  Updater({Dio? dio, this.repository = releasesRepo})
     : _dio =
           dio ??
           Dio(BaseOptions(connectTimeout: const Duration(seconds: 15), receiveTimeout: const Duration(seconds: 30)));
@@ -160,6 +160,8 @@ class Updater {
   static const _channel = MethodChannel('youpipe/updater');
 
   final Dio _dio;
+  final String repository;
+  bool get configured => RegExp(r'^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$').hasMatch(repository);
   AppInfo? _appInfo;
 
   Future<AppInfo> appInfo() async =>
@@ -167,20 +169,30 @@ class Updater {
 
   /// The latest release if it's newer than the installed app and has an APK for this phone.
   Future<AvailableUpdate?> check() async {
+    if (!configured) return null;
     final info = await appInfo();
     final Response<Map<String, dynamic>> res;
     try {
       res = await _dio.get<Map<String, dynamic>>(
-        'https://api.github.com/repos/$releasesRepo/releases/latest',
+        'https://api.github.com/repos/$repository/releases/latest',
         options: Options(headers: {'Accept': 'application/vnd.github+json'}),
       );
     } on DioException catch (e) {
+      if (e.response?.statusCode == 404) return null;
       throw UpdateException('NETWORK', e.message ?? e.type.name);
     }
     final release = ReleaseInfo.fromJson(res.data!);
     if (!isNewerVersion(release.version, info.versionName)) return null;
     final apk = pickApk(release.assets, info.abis);
     if (apk == null) throw UpdateException('NO_APK', 'No APK for ${info.abis.join(', ')} in ${release.tag}');
+    final url = Uri.tryParse(apk.url);
+    final expectedPath = '/$repository/releases/download/';
+    if (apk.sha256 == null ||
+        url?.scheme != 'https' ||
+        url?.host != 'github.com' ||
+        !url!.path.toLowerCase().startsWith(expectedPath.toLowerCase())) {
+      throw UpdateException('UNVERIFIED', 'The release has no verified APK from this repository');
+    }
     return AvailableUpdate(release: release, apk: apk);
   }
 
@@ -194,14 +206,14 @@ class Updater {
   }) async {
     final dir = await _dir();
     await dir.create(recursive: true);
-    final path = '${dir.path}/${update.apk.name}';
+    final expected = update.apk.sha256;
+    if (expected == null) throw UpdateException('UNVERIFIED', 'Missing APK digest');
+    final path = '${dir.path}/$expected.apk';
+    if (await File(path).exists() && await compute(_sha256Of, path) == expected) return path;
     try {
       await _dio.download(update.apk.url, path, onReceiveProgress: onProgress, cancelToken: cancelToken);
-      final expected = update.apk.sha256;
-      if (expected != null) {
-        final actual = await compute(_sha256Of, path);
-        if (actual != expected) throw UpdateException('HASH_MISMATCH', 'The download is damaged');
-      }
+      final actual = await compute(_sha256Of, path);
+      if (actual != expected) throw UpdateException('HASH_MISMATCH', 'The download is damaged');
       return path;
     } on DioException catch (e) {
       await _deleteQuietly(path);

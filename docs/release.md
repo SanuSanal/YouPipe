@@ -25,11 +25,10 @@
 
 ## In-app updates (`lib/features/update/`)
 
-- **On launch** (3 s after the shell appears, release builds only, unless turned off):
-  - checks `api.github.com/repos/SanuSanal/YouPipe/releases/latest`;
-  - compares versions, picks the APK for the phone's ABI, and offers the update sheet.
-- **Installing:** the APK is downloaded, checked against GitHub's SHA-256 digest, and installed with `PackageInstaller` (`UpdateChannel.kt`). The user confirms in Android's dialog.
-- **Settings → Updates:** an auto-check switch and "Check for updates" (with the version).
+- On the first check after launch, YouPipe shows the update screen. Later checks on resume are silent unless an update is required.
+- A newer official GitHub release with a compatible APK and a SHA-256 digest is required. Once confirmed, the requirement survives an offline restart.
+- YouPipe downloads the APK and validates its digest. Android then displays its installation confirmation and validates the app signature.
+- Test a signed update on a real device before release, using two increasing stable versions of the same application ID.
 
 ## Website
 

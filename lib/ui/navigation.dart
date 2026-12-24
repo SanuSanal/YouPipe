@@ -30,8 +30,10 @@ void playVideo(BuildContext context, WidgetRef ref, VideoItem video, {List<Video
     return;
   }
   ref.read(playerPanelProvider.notifier).expand();
-  // On a TV a picked video fills the screen, like YouTube for TV; Back shows the watch page.
-  if (DeviceInfo.current.tv) ref.read(fullscreenProvider.notifier).set(true);
+  // Choose fullscreen before playback starts so the watch page never flashes in landscape.
+  if (DeviceInfo.current.tv || MediaQuery.orientationOf(context) == Orientation.landscape) {
+    ref.read(fullscreenProvider.notifier).set(true);
+  }
   unawaited(ref.read(playbackProvider.notifier).play(video, queue: queue, index: index));
 }
 

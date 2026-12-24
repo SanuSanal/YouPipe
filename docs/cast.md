@@ -24,3 +24,10 @@ Ported from YouPipe Music (see its `docs/cast.md` for the protocol details) and 
   - While casting, the player shows "Playing on …" with play/pause and seek, and the mini player's button drives the receiver.
 - **Status:** DLNA checked on 2026-10-04 with the user's smart TV: discovery, playback (the position advances), pause from the phone, and Disconnect handing playback back to the phone. Chromecast not tried (none on the network). The TV opens the relayed stream several times while starting ("connection reset" in the `YouPipeCastProxy` log), which is normal.
 - **Better quality later:** 360p comes from the muxed stream. Higher quality would need the relay to serve a DASH manifest (Chromecast supports DASH) or to mux on the fly.
+
+## TV companion
+
+Settings → TV companion enables an optional Lounge session. Link a screen once using a TV code, or use
+the local DIAL lookup with devices that advertise a running YouTube session and a screen identifier.
+A linked screen reconnects when the app is in the foreground. The panel can read playback and send
+controls to that screen. Chromecast and DLNA remain available separately.

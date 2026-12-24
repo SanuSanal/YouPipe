@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../language.dart';
+
 import '../../innertube/models.dart';
 import '../../providers.dart';
 import '../navigation.dart';
@@ -72,7 +74,7 @@ Future<void> showVideoMenu(
             ),
           _MenuTile(
             icon: Symbols.share,
-            label: 'Share',
+            label: context.vv('Share'),
             onTap: () {
               close();
               shareVideo(video);
@@ -194,9 +196,9 @@ Future<void> showSaveToPlaylist(BuildContext context, WidgetRef ref, VideoItem v
               const Divider(),
               ListTile(
                 leading: const Icon(Symbols.add),
-                title: const Text('New playlist'),
+                title: Text(context.vv('New playlist')),
                 onTap: () async {
-                  final name = await promptText(sheet, title: 'New playlist', hint: 'Choose a title');
+                  final name = await promptText(sheet, title: context.vv('New playlist'), hint: 'Choose a title');
                   if (name == null || name.trim().isEmpty) return;
                   final lib = ref.read(libraryProvider);
                   final id = await lib.createPlaylist(name.trim());
@@ -230,8 +232,8 @@ Future<String?> promptText(BuildContext context, {required String title, String?
         onSubmitted: (v) => Navigator.of(d).pop(v),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.of(d).pop(), child: const Text('Cancel')),
-        TextButton(onPressed: () => Navigator.of(d).pop(controller.text), child: const Text('Save')),
+        TextButton(onPressed: () => Navigator.of(d).pop(), child: Text(context.vv('Cancel'))),
+        TextButton(onPressed: () => Navigator.of(d).pop(controller.text), child: Text(context.vv('Save'))),
       ],
     ),
   );

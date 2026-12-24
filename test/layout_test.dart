@@ -42,8 +42,12 @@ void main() {
     expect(showsSideRail(const Size(1280, 720)), isTrue);
   });
 
-  test('phones stay portrait; tablets and TVs are free to rotate', () {
-    expect(appOrientations(FormFactor.phone), [DeviceOrientation.portraitUp]);
+  test('phones support upright portrait and both landscape directions; tablets and TVs are unrestricted', () {
+    expect(appOrientations(FormFactor.phone), [
+      DeviceOrientation.portraitUp,
+      DeviceOrientation.landscapeLeft,
+      DeviceOrientation.landscapeRight,
+    ]);
     expect(appOrientations(FormFactor.tablet), isEmpty);
     expect(appOrientations(FormFactor.tv), isEmpty);
   });

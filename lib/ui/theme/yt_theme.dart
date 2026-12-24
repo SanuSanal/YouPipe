@@ -102,6 +102,7 @@ abstract final class YtSizes {
 
   /// The mini player never grows past this on tablets and TVs.
   static const miniPlayerMaxWidth = 360.0;
+  static const miniPlayerLandscapeMaxWidth = 260.0;
 
   /// The left navigation rail on TVs.
   static const navRailWidth = 72.0;

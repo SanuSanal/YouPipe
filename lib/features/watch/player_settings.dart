@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import '../../ui/language.dart';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -233,7 +235,7 @@ Future<void> showPlayerSettings(BuildContext context, WidgetRef ref) => showModa
                   ),
                 SwitchListTile(
                   secondary: const Icon(Symbols.repeat, weight: 300),
-                  title: const Text('Loop video'),
+                  title: Text(context.vv('Loop video')),
                   value: playing?.loop ?? false,
                   onChanged: (_) => ref.read(playbackProvider.notifier).toggleLoop(),
                 ),
@@ -351,7 +353,7 @@ void _showQuality(BuildContext context, WidgetRef ref, VideoInfo? info) {
   final heights = (info?.dashHeights ?? const <int>[]).where((h) => h >= 144).toList().reversed;
   _choose<int>(
     context,
-    title: 'Quality for current video',
+    title: context.vv('Quality for current video'),
     selected: svc.maxHeight,
     options: [
       (1080, 'Auto (recommended)', 'Adjusts to give you the best experience for your conditions'),
@@ -368,7 +370,7 @@ void _showSpeed(BuildContext context, WidgetRef ref) {
   final c = ref.read(playerControllerProvider);
   _choose<double>(
     context,
-    title: 'Playback speed',
+    title: context.vv('Playback speed'),
     selected: c?.value.playbackSpeed ?? 1,
     options: [
       for (final s in const [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0]) (s, s == 1 ? 'Normal' : '${s}x', null),
@@ -381,7 +383,7 @@ void _showCaptions(BuildContext context, WidgetRef ref, VideoInfo info) {
   final current = ref.read(captionsProvider);
   _choose<CaptionTrack?>(
     context,
-    title: 'Captions',
+    title: context.vv('Captions'),
     selected: current,
     options: [
       (null, 'Off', null),
@@ -394,7 +396,7 @@ void _showCaptions(BuildContext context, WidgetRef ref, VideoInfo info) {
 void _showSleep(BuildContext context, WidgetRef ref) {
   _choose<Duration?>(
     context,
-    title: 'Sleep timer',
+    title: context.vv('Sleep timer'),
     selected: null,
     options: const [
       (null, 'Off', null),

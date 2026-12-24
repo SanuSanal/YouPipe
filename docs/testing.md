@@ -14,7 +14,6 @@ flutter test --tags live --run-skipped   # hits the real InnerTube API (smoke te
 | `test/innertube/live_test.dart` | The same against the live API, plus every continuation and suggestions. Tagged `live`, skipped by default (`dart_test.yaml`) |
 | `test/util/format_test.dart` | View counts, "3 hours ago", durations |
 | `test/features/captions_test.dart` | Stripping the word timings of auto-generated captions (`cleanVtt`) |
-| `test/home_cache_test.dart` | The Home launch cache: round trip, max age, unreadable data |
 | `test/source_hygiene_test.dart` | No control characters in sources (a heredoc once turned a regex's word boundary into a backspace); `longAge` |
 | `test/import_export_test.dart` | Takeout CSV and NewPipe JSON subscriptions |
 | `test/updater_test.dart` | Release parsing, version comparison, APK choice, notes |

@@ -1,6 +1,28 @@
 /// Plain immutable models for what the WEB InnerTube client returns. Items compare equal by type and id.
 library;
 
+class Chapter {
+  const Chapter(this.title, this.start, this.thumbnail);
+
+  final String title;
+  final Duration start;
+  final String? thumbnail;
+}
+
+/// One titled marker per position, ordered along the video.
+List<Chapter> normalizeChapters(Iterable<Chapter> markers, {Duration? duration}) {
+  final byStart = <Duration, Chapter>{};
+  for (final chapter in markers) {
+    if (chapter.title.trim().isEmpty || chapter.start.isNegative) continue;
+    if (duration != null && duration > Duration.zero && chapter.start >= duration) continue;
+    byStart.putIfAbsent(chapter.start, () => chapter);
+  }
+  return byStart.values.toList()..sort((a, b) => a.start.compareTo(b.start));
+}
+
+Chapter? chapterAt(List<Chapter> chapters, Duration position) =>
+    chapters.reversed.where((chapter) => chapter.start <= position).firstOrNull;
+
 sealed class YtItem {
   const YtItem();
 
@@ -44,6 +66,20 @@ class VideoItem extends YtItem {
   /// The thumbnail for [id], when the response didn't carry one.
   String get thumbnailOrDefault => thumbnail ?? 'https://i.ytimg.com/vi/$id/hqdefault.jpg';
 
+  VideoItem withDuration(String duration) => VideoItem(
+    id: id,
+    title: title,
+    channelName: channelName,
+    channelId: channelId,
+    channelAvatar: channelAvatar,
+    thumbnail: thumbnail,
+    durationText: duration,
+    viewsText: viewsText,
+    publishedText: publishedText,
+    isShort: isShort,
+    isLive: isLive,
+  );
+
   /// For local caches (the Home feed shown at launch).
   Map<String, Object?> toJson() => {
     'id': id,
@@ -75,13 +111,14 @@ class VideoItem extends YtItem {
 }
 
 class ChannelItem extends YtItem {
-  const ChannelItem({required this.id, required this.name, this.avatar, this.subscribersText});
+  const ChannelItem({required this.id, required this.name, this.avatar, this.subscribersText, this.isLive = false});
 
   @override
   final String id;
   final String name;
   final String? avatar;
   final String? subscribersText;
+  final bool isLive;
 }
 
 class PlaylistItem extends YtItem {
@@ -190,6 +227,26 @@ class ChannelTab {
   final bool selected;
 }
 
+enum ChannelBell { all, personalized, none }
+
+class ChannelSubscription {
+  const ChannelSubscription({
+    required this.subscribed,
+    this.canSubscribe = true,
+    this.bell,
+    this.bellOptions = const {},
+    this.subscribeParams,
+    this.unsubscribeParams,
+  });
+
+  final bool subscribed;
+  final bool canSubscribe;
+  final ChannelBell? bell;
+  final Map<ChannelBell, String> bellOptions;
+  final String? subscribeParams;
+  final String? unsubscribeParams;
+}
+
 class ChannelPage {
   const ChannelPage({
     required this.id,
@@ -201,6 +258,8 @@ class ChannelPage {
     this.description,
     this.tabs = const [],
     this.sortChips = const [],
+    this.subscription,
+    this.isLive = false,
     required this.content,
   });
 
@@ -215,11 +274,14 @@ class ChannelPage {
   final String? description;
   final List<ChannelTab> tabs;
   final List<SortChip> sortChips;
+  final ChannelSubscription? subscription;
+  final bool isLive;
 
   /// The selected tab's content.
   final FeedPage content;
 
-  ChannelItem get asItem => ChannelItem(id: id, name: name, avatar: avatar, subscribersText: metadata.firstOrNull);
+  ChannelItem get asItem =>
+      ChannelItem(id: id, name: name, avatar: avatar, subscribersText: metadata.firstOrNull, isLive: isLive);
 }
 
 class PlaylistPage {
@@ -257,6 +319,33 @@ class AccountInfo {
   final String? photo;
 }
 
+class AccountChannel {
+  const AccountChannel({
+    required this.profile,
+    required this.selected,
+    required this.enabled,
+    this.details,
+    this.pageId,
+    this.accountIndex,
+    this.switchUrl,
+  });
+
+  final AccountInfo profile;
+  final bool selected;
+  final bool enabled;
+  final String? details;
+  final String? pageId;
+  final int? accountIndex;
+  final Uri? switchUrl;
+
+  bool matches(AccountInfo account) {
+    if (profile.handle != null && account.handle != null) {
+      return profile.handle!.toLowerCase() == account.handle!.toLowerCase();
+    }
+    return profile.name.trim() == account.name.trim();
+  }
+}
+
 /// One page of the Shorts feed: video ids only; metadata comes with each Short's video info.
 class ShortsPage {
   const ShortsPage(this.videoIds, this.continuation);
@@ -277,6 +366,11 @@ class CommentData {
     this.likes,
     this.replyCount = 0,
     this.repliesToken,
+    this.replyParams,
+    this.isOwn = false,
+    this.editParams,
+    this.deleteAction,
+    this.canReport = false,
     this.pinnedText,
     this.hearted = false,
     this.isCreator = false,
@@ -296,6 +390,11 @@ class CommentData {
   final String? likes;
   final int replyCount;
   final String? repliesToken;
+  final String? replyParams;
+  final bool isOwn;
+  final String? editParams;
+  final String? deleteAction;
+  final bool canReport;
 
   /// "Pinned by @channel".
   final String? pinnedText;
@@ -307,7 +406,7 @@ class CommentData {
 }
 
 class CommentsPage {
-  const CommentsPage(this.comments, this.continuation, {this.count, this.sorts = const []});
+  const CommentsPage(this.comments, this.continuation, {this.count, this.sorts = const [], this.createParams});
 
   final List<CommentData> comments;
   final String? continuation;
@@ -317,4 +416,27 @@ class CommentsPage {
 
   /// Top comments / Newest first; each [SortChip.token] reloads the list.
   final List<SortChip> sorts;
+  final String? createParams;
+}
+
+class YouTubeNotice {
+  const YouTubeNotice({
+    required this.id,
+    required this.message,
+    this.time,
+    this.image,
+    this.channelAvatar,
+    this.videoId,
+    this.isShort = false,
+    this.unread = false,
+  });
+
+  final String id;
+  final String message;
+  final String? time;
+  final String? image;
+  final String? channelAvatar;
+  final String? videoId;
+  final bool isShort;
+  final bool unread;
 }

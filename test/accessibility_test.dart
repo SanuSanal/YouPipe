@@ -37,6 +37,11 @@ Future<void> _loadRoboto() async {
   await loader.load();
 }
 
+class _AvailableUpdate extends UpdateController {
+  @override
+  UpdateState build() => const UpdateAvailable(_update);
+}
+
 class _FailedUpdate extends UpdateController {
   @override
   UpdateState build() => UpdateFailed(UpdateException('NETWORK', 'offline'), update: _update);
@@ -91,37 +96,28 @@ void main() {
     await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
   }
 
-  Widget sheetOpener() => Scaffold(
-    body: Builder(
-      builder: (context) => Center(
-        child: TextButton(onPressed: () => showUpdateSheet(context, _update), child: const Text('open')),
-      ),
-    ),
-  );
-
   for (final brightness in Brightness.values) {
     group(brightness.name, () {
-      testWidgets('update sheet', (tester) async {
-        await pumpApp(tester, brightness, sheetOpener());
-        await tester.tap(find.text('open'));
-        await tester.pumpAndSettle();
-        expect(find.text('Update'), findsOneWidget);
+      testWidgets('required update at large text sizes', (tester) async {
+        await pumpApp(
+          tester,
+          brightness,
+          const RequiredUpdateScreen(),
+          overrides: [updateProvider.overrideWith(_AvailableUpdate.new)],
+          textScale: 2,
+        );
+        expect(find.text('Download and install'), findsOneWidget);
+        expect(find.text('Later'), findsNothing);
         await expectAccessible(tester);
       });
 
-      // Android's largest font size is 2x; the buttons wrap instead of overflowing (CI, without Roboto, overflowed).
-      testWidgets('update sheet with the largest font size', (tester) async {
-        await pumpApp(tester, brightness, sheetOpener(), textScale: 2);
-        await tester.tap(find.text('open'));
-        await tester.pumpAndSettle();
-        expect(find.text('Update'), findsOneWidget);
-        await expectAccessible(tester);
-      });
-
-      testWidgets('update sheet after a failed download', (tester) async {
-        await pumpApp(tester, brightness, sheetOpener(), overrides: [updateProvider.overrideWith(_FailedUpdate.new)]);
-        await tester.tap(find.text('open'));
-        await tester.pumpAndSettle();
+      testWidgets('required update after a failed download', (tester) async {
+        await pumpApp(
+          tester,
+          brightness,
+          const RequiredUpdateScreen(),
+          overrides: [updateProvider.overrideWith(_FailedUpdate.new)],
+        );
         expect(find.text('Try again'), findsOneWidget);
         await expectAccessible(tester);
       });

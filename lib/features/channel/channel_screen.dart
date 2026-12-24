@@ -4,15 +4,34 @@ import 'package:go_router/go_router.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:share_plus/share_plus.dart';
 
-import '../../innertube/models.dart';
+import '../../ui/language.dart';
+
+import '../../innertube/innertube.dart';
 import '../../providers.dart';
 import '../../ui/theme/yt_theme.dart';
 import '../../ui/widgets/common.dart';
 import '../../ui/widgets/html_text.dart';
 import '../../ui/widgets/video_tiles.dart';
 
-/// Tabs YouPipe can show (Posts, Store and channel search aren't supported).
-const _supportedTabs = {'Home', 'Videos', 'Shorts', 'Live', 'Releases', 'Playlists', 'Podcasts'};
+Widget Function(ChannelPage, String channelId)? channelSubscriptionControls;
+
+const _tabNames = {
+  'home': 'Home',
+  'inicio': 'Home',
+  'videos': 'Videos',
+  'vídeos': 'Videos',
+  'shorts': 'Shorts',
+  'live': 'Live',
+  'en directo': 'Live',
+  'en vivo': 'Live',
+  'releases': 'Releases',
+  'lanzamientos': 'Releases',
+  'playlists': 'Playlists',
+  'listas': 'Playlists',
+  'listas de reproducción': 'Playlists',
+  'podcasts': 'Podcasts',
+  'pódcasts': 'Podcasts',
+};
 
 class ChannelScreen extends ConsumerWidget {
   const ChannelScreen({super.key, required this.channelId});
@@ -31,9 +50,18 @@ class ChannelScreen extends ConsumerWidget {
       data: (p) {
         // Keep the channel's name and picture fresh in Subscriptions.
         ref.read(libraryProvider).refreshSubscription(p.asItem);
-        final tabs = p.tabs.where((t) => _supportedTabs.contains(t.title)).toList();
+        final tabs = [
+          for (final tab in p.tabs)
+            if (_tabNames[tab.title.trim().toLowerCase()] case final name?)
+              ChannelTab(name, tab.params, selected: tab.selected),
+        ];
+        if (tabs.isEmpty) {
+          tabs.add(const ChannelTab('Videos', InnerTube.videosTabParams));
+        }
+        final selectedIndex = tabs.indexWhere((tab) => tab.selected);
         return DefaultTabController(
           length: tabs.length,
+          initialIndex: selectedIndex < 0 ? 0 : selectedIndex,
           child: Scaffold(
             body: NestedScrollView(
               headerSliverBuilder: (context, _) => [
@@ -50,19 +78,19 @@ class ChannelScreen extends ConsumerWidget {
                     ),
                   ],
                 ),
-                SliverToBoxAdapter(child: _Header(page: p)),
+                SliverToBoxAdapter(
+                  child: _Header(page: p, channelId: channelId),
+                ),
                 SliverPersistentHeader(
                   pinned: true,
                   delegate: _TabBarDelegate(
-                    TabBar(isScrollable: true, tabs: [for (final t in tabs) Tab(text: t.title)]),
+                    TabBar(isScrollable: true, tabs: [for (final t in tabs) Tab(text: context.vv(t.title))]),
                     context.yt.background,
                   ),
                 ),
               ],
               body: TabBarView(
-                children: [
-                  for (final t in tabs) _TabContent(channelId: channelId, tab: t, initial: t.selected ? p : null),
-                ],
+                children: [for (final t in tabs) _TabContent(channelId: channelId, tab: t)],
               ),
             ),
           ),
@@ -73,26 +101,33 @@ class ChannelScreen extends ConsumerWidget {
 }
 
 class _Header extends ConsumerWidget {
-  const _Header({required this.page});
+  const _Header({required this.page, required this.channelId});
 
   final ChannelPage page;
+  final String channelId;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = context.yt;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (page.banner != null)
             Padding(
               padding: const EdgeInsets.only(bottom: 16),
-              child: AspectRatio(aspectRatio: 6.2, child: YtImage(page.banner, radius: 12)),
+              child: LayoutBuilder(
+                builder: (context, box) => SizedBox(
+                  height: (box.maxWidth / 4.5).clamp(84.0, 180.0),
+                  width: double.infinity,
+                  child: YtImage(page.banner, radius: 16),
+                ),
+              ),
             ),
           Row(
             children: [
-              Avatar(page.avatar, size: 72, name: page.name),
+              Avatar(page.avatar, size: 72, name: page.name, isLive: page.isLive),
               const SizedBox(width: 16),
               Expanded(
                 child: Column(
@@ -125,7 +160,7 @@ class _Header extends ConsumerWidget {
                     controller: scroll,
                     padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
                     children: [
-                      const Text('About', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+                      Text(context.vv('About'), style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
                       const SizedBox(height: 12),
                       HtmlText(page.description!, style: const TextStyle(fontSize: 14, height: 1.4)),
                     ],
@@ -136,8 +171,8 @@ class _Header extends ConsumerWidget {
                 children: [
                   Expanded(
                     child: Text(
-                      page.description!.replaceAll('\n', ' '),
-                      maxLines: 1,
+                      page.description!,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(color: c.textSecondary, fontSize: 13),
                     ),
@@ -148,7 +183,10 @@ class _Header extends ConsumerWidget {
             ),
           ],
           const SizedBox(height: 12),
-          SizedBox(width: double.infinity, child: SubscribeButton(page.asItem)),
+          SizedBox(
+            width: double.infinity,
+            child: channelSubscriptionControls?.call(page, channelId) ?? SubscribeButton(page.asItem),
+          ),
         ],
       ),
     );
@@ -176,11 +214,10 @@ class _TabBarDelegate extends SliverPersistentHeaderDelegate {
 }
 
 class _TabContent extends ConsumerStatefulWidget {
-  const _TabContent({required this.channelId, required this.tab, this.initial});
+  const _TabContent({required this.channelId, required this.tab});
 
   final String channelId;
   final ChannelTab tab;
-  final ChannelPage? initial;
 
   @override
   ConsumerState<_TabContent> createState() => _TabContentState();
@@ -220,7 +257,7 @@ class _TabContentState extends ConsumerState<_TabContent> with AutomaticKeepAliv
           padding: const EdgeInsets.all(32),
           child: Center(
             child: Text(
-              'This channel has no ${widget.tab.title.toLowerCase()}',
+              context.vv('No content in this channel section'),
               style: TextStyle(color: context.yt.textSecondary),
             ),
           ),

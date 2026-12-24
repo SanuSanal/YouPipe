@@ -1,17 +1,10 @@
-import 'dart:async';
-
 import 'package:dio/dio.dart' show CancelToken;
-import 'package:flutter/foundation.dart' show kDebugMode;
-import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../providers.dart';
-import '../../ui/widgets/common.dart';
-import 'update_sheet.dart';
 import 'updater.dart';
 
-/// In-app updates from GitHub Releases (docs/updates.md).
 final updaterProvider = Provider<Updater>((ref) => Updater());
 
 final appInfoProvider = FutureProvider<AppInfo>((ref) => ref.watch(updaterProvider).appInfo());
@@ -25,7 +18,9 @@ class UpdateIdle extends UpdateState {
 }
 
 class UpdateChecking extends UpdateState {
-  const UpdateChecking();
+  const UpdateChecking([this.requiredVersion]);
+
+  final String? requiredVersion;
 }
 
 class UpdateAvailable extends UpdateState {
@@ -51,12 +46,13 @@ class UpdateInstalling extends UpdateState {
 }
 
 class UpdateFailed extends UpdateState {
-  const UpdateFailed(this.error, {this.update});
+  const UpdateFailed(this.error, {this.update, this.requiredVersion});
 
   final UpdateException error;
 
   /// The update being fetched or installed, so the sheet can offer a retry.
   final AvailableUpdate? update;
+  final String? requiredVersion;
 }
 
 final updateProvider = NotifierProvider<UpdateController, UpdateState>(UpdateController.new);
@@ -68,50 +64,43 @@ class UpdateController extends Notifier<UpdateState> {
   SharedPreferences get _prefs => ref.read(prefsProvider);
 
   @override
-  UpdateState build() => const UpdateIdle();
+  UpdateState build() => _updater.configured ? const UpdateChecking() : const UpdateIdle();
 
-  bool get busy => state is UpdateChecking || state is UpdateDownloading || state is UpdateInstalling;
+  static const _requiredKey = 'requiredUpdateVersion';
+  bool _checking = false;
 
-  /// The launch check: silent on errors, and skipped in debug builds (they report pubspec's version and are
-  /// signed with a different key), when turned off, or when the user skipped this version.
-  Future<AvailableUpdate?> checkOnLaunch() async {
-    await _updater.cleanup().catchError((_) {});
-    if (kDebugMode || !(ref.read(prefsProvider).getBool('autoUpdateCheck') ?? true) || busy) return null;
+  Future<void> checkRequired() async {
+    if (!_updater.configured || _checking || state is UpdateDownloading || state is UpdateInstalling) return;
+    _checking = true;
+    String? required = _prefs.getString(_requiredKey);
     try {
+      final installed = await _updater.appInfo();
+      if (required != null && !isNewerVersion(required, installed.versionName)) {
+        required = null;
+        await _prefs.remove(_requiredKey);
+      }
+      if (required != null) state = UpdateChecking(required);
       final update = await _updater.check();
-      if (update == null || update.version == _prefs.getString('skippedUpdateVersion')) return null;
-      state = UpdateAvailable(update);
-      return update;
-    } on Object {
-      return null;
+      if (update != null && (required == null || !isNewerVersion(required, update.version))) {
+        await _prefs.setString(_requiredKey, update.version);
+        state = UpdateAvailable(update);
+      } else if (required != null) {
+        state = UpdateFailed(UpdateException('NO_APK', 'Required release unavailable'), requiredVersion: required);
+      } else {
+        state = const UpdateIdle();
+      }
+    } on Object catch (error) {
+      if (required == null) {
+        state = const UpdateIdle();
+      } else {
+        state = UpdateFailed(
+          error is UpdateException ? error : UpdateException('NETWORK', error.toString()),
+          requiredVersion: required,
+        );
+      }
+    } finally {
+      _checking = false;
     }
-  }
-
-  /// A check the user asked for. Returns the update, or null when up to date; throws [UpdateException].
-  Future<AvailableUpdate?> checkNow() async {
-    if (busy) {
-      return switch (state) {
-        UpdateDownloading(:final update) || UpdateInstalling(:final update) => update,
-        _ => null,
-      };
-    }
-    state = const UpdateChecking();
-    try {
-      final update = await _updater.check();
-      state = update == null ? const UpdateIdle() : UpdateAvailable(update);
-      return update;
-    } on UpdateException {
-      state = const UpdateIdle();
-      rethrow;
-    } on Object catch (e) {
-      state = const UpdateIdle();
-      throw UpdateException('NETWORK', e.toString());
-    }
-  }
-
-  Future<void> skip(AvailableUpdate update) async {
-    await _prefs.setString('skippedUpdateVersion', update.version);
-    state = const UpdateIdle();
   }
 
   /// Downloads, verifies and installs [update]. Errors end up in [UpdateFailed].
@@ -138,71 +127,4 @@ class UpdateController extends Notifier<UpdateState> {
   }
 
   void cancelDownload() => _cancel?.cancel();
-}
-
-/// Looks for a new release a few seconds after launch and offers it in the update sheet.
-void checkForUpdateOnLaunch(BuildContext context, WidgetRef ref) {
-  Future.delayed(const Duration(seconds: 3), () async {
-    final update = await ref.read(updateProvider.notifier).checkOnLaunch();
-    if (update != null && context.mounted) unawaited(showUpdateSheet(context, update));
-  });
-}
-
-/// The Updates section of Settings.
-Widget updateSettings(BuildContext context, WidgetRef ref) {
-  final prefs = ref.watch(prefsProvider);
-  final info = ref.watch(appInfoProvider).value;
-  final busy = ref.watch(updateProvider) is UpdateChecking;
-  return StatefulBuilder(
-    builder: (context, setState) => Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Divider(),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 20, 16, 4),
-          child: Text(
-            'Updates',
-            style: TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w500,
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
-          ),
-        ),
-        SwitchListTile(
-          title: const Text('Check for updates automatically'),
-          subtitle: const Text('Looks for a new release on GitHub when the app opens'),
-          value: prefs.getBool('autoUpdateCheck') ?? true,
-          onChanged: (v) async {
-            await prefs.setBool('autoUpdateCheck', v);
-            setState(() {});
-          },
-        ),
-        ListTile(
-          title: const Text('Check for updates'),
-          subtitle: Text('Version ${info?.versionName ?? '…'}'),
-          trailing: busy
-              ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
-              : null,
-          onTap: busy
-              ? null
-              : () async {
-                  try {
-                    final update = await ref.read(updateProvider.notifier).checkNow();
-                    if (!context.mounted) return;
-                    if (update == null) {
-                      showSnack(context, "You're up to date");
-                    } else {
-                      unawaited(showUpdateSheet(context, update));
-                    }
-                  } on UpdateException catch (e) {
-                    if (context.mounted) {
-                      showSnack(context, e.code == 'NETWORK' ? "Couldn't check for updates" : e.message);
-                    }
-                  }
-                },
-        ),
-      ],
-    ),
-  );
 }

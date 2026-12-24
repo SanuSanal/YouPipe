@@ -34,6 +34,19 @@ void main() {
     expect(more.items, isNotEmpty);
   });
 
+  test('watch page returns chapters and related videos together', () async {
+    final page = await yt.watchPage('aircAruvnKk');
+    expect(page.chapters.length, greaterThan(2));
+    expect(page.chapters.first.start, Duration.zero);
+    expect(page.related.items.whereType<VideoItem>(), isNotEmpty);
+  });
+
+  test('public comments load without an account', () async {
+    final page = await yt.comments('dQw4w9WgXcQ');
+    expect(page.comments, isNotEmpty);
+    expect(page.comments.any((comment) => comment.canReport && !comment.isOwn), isTrue);
+  });
+
   test('channel + Videos tab + continuation', () async {
     final home = await yt.channel('UCuAXFkgsw1L7xaCfnd5JJOw');
     expect(home.name, isNotEmpty);
@@ -45,6 +58,12 @@ void main() {
     expect(more.entries, isNotEmpty);
     final popular = await yt.browseContinuation(videos.sortChips.firstWhere((c) => c.label == 'Popular').token!);
     expect(popular.entries.allItems.whereType<VideoItem>(), isNotEmpty);
+  });
+
+  test('channel video badges provide durations in one browse request', () async {
+    final durations = await yt.channelVideoDurations('UCuAXFkgsw1L7xaCfnd5JJOw');
+    expect(durations, isNotEmpty);
+    expect(durations.values.first, matches(RegExp(r'^\d+(?::\d{2})+$')));
   });
 
   test('playlist + continuation', () async {

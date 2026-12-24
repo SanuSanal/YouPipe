@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import '../../ui/language.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -13,8 +15,10 @@ import '../../ui/layout.dart';
 import '../../ui/theme/yt_theme.dart';
 import '../../ui/widgets/common.dart';
 import '../../util/format.dart';
+import 'chapter_sheet.dart';
 import 'player_settings.dart';
 import 'seek_bar.dart';
+import 'up_next_overlay.dart';
 
 /// Just the video picture, letterboxed in black (also used by the mini player and PiP).
 class VideoSurface extends ConsumerWidget {
@@ -110,8 +114,9 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
   void _scheduleHide() {
     _hide?.cancel();
     _hide = Timer(const Duration(seconds: 3), () {
+      if (!mounted || (widget.fullscreen && ref.read(fullscreenChaptersProvider))) return;
       final c = ref.read(playerControllerProvider);
-      if (!mounted || !(c?.value.isPlaying ?? false)) return;
+      if (!(c?.value.isPlaying ?? false)) return;
       // A control with focus is about to be hidden: give focus back to the player, so the remote keeps working.
       final inControls = _playerFocus.hasFocus && !_playerFocus.hasPrimaryFocus;
       setState(() => _visible = false);
@@ -277,6 +282,15 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
       }
     });
     final locked = widget.fullscreen && ref.watch(screenLockProvider);
+    if (widget.fullscreen) {
+      ref.listen(fullscreenChaptersProvider, (_, open) {
+        if (open) {
+          _hide?.cancel();
+        } else {
+          _scheduleHide();
+        }
+      });
+    }
     ref.listen(screenLockProvider, (_, on) {
       if (!widget.fullscreen) return;
       if (on) {
@@ -377,14 +391,7 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
                     ),
                   ),
                 ),
-              if (countdown != null)
-                IgnorePointer(
-                  ignoring: locked,
-                  child: ExcludeFocus(
-                    excluding: locked,
-                    child: _UpNextOverlay(countdown: countdown),
-                  ),
-                ),
+              if (countdown != null && !widget.fullscreen) UpNextOverlay(countdown: countdown),
               if (locked)
                 _UnlockButton(shown: _lockHint, onUnlock: () => ref.read(screenLockProvider.notifier).set(false)),
             ],
@@ -398,6 +405,8 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
     final playback = ref.read(playbackProvider.notifier);
     final info = ref.watch(currentInfoProvider);
     final live = info?.isLive ?? false;
+    final chapters = ref.watch(currentChaptersProvider);
+    final chapter = chapterAt(chapters, v.position);
     final captions = ref.watch(captionsProvider);
     final pad = widget.fullscreen ? const EdgeInsets.symmetric(horizontal: 24, vertical: 12) : EdgeInsets.zero;
     return ColoredBox(
@@ -414,10 +423,8 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
               child: Row(
                 children: [
                   _IconBtn(
-                    widget.fullscreen ? Symbols.close_fullscreen : Symbols.keyboard_arrow_down,
-                    onTap: widget.fullscreen
-                        ? () => ref.read(fullscreenProvider.notifier).set(false)
-                        : widget.onMinimize,
+                    widget.fullscreen && DeviceInfo.current.tv ? Symbols.close_fullscreen : Symbols.keyboard_arrow_down,
+                    onTap: widget.onMinimize,
                   ),
                   if (widget.fullscreen && info != null)
                     Expanded(
@@ -508,7 +515,58 @@ class _PlayerViewState extends ConsumerState<PlayerView> {
                       '${formatDuration(v.position)} / ${formatDuration(v.duration)}',
                       style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w500),
                     ),
-                  const Spacer(),
+                  if (!live && chapters.isNotEmpty)
+                    Expanded(
+                      child: Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: TextButton(
+                          style: TextButton.styleFrom(
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsetsDirectional.only(start: 8, end: 4),
+                          ),
+                          onPressed: () async {
+                            if (widget.fullscreen && MediaQuery.orientationOf(context) == Orientation.landscape) {
+                              ref.read(fullscreenChaptersProvider.notifier).set(!ref.read(fullscreenChaptersProvider));
+                              return;
+                            }
+                            _hide?.cancel();
+                            final selected = await showChapterSheet(
+                              context,
+                              chapters,
+                              c.value.position,
+                              fallbackThumbnail: ref.read(playbackProvider)?.video.thumbnailOrDefault,
+                            );
+                            if (!mounted) return;
+                            _scheduleHide();
+                            if (selected != null) await playback.playChapter(selected, c);
+                          },
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  chapter?.title ?? context.vv('Chapters'),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              const Icon(Symbols.chevron_right, size: 16),
+                            ],
+                          ),
+                        ),
+                      ),
+                    )
+                  else
+                    const Spacer(),
+                  if (widget.fullscreen &&
+                      ref.watch(settingsProvider.select((s) => s.fullscreenMoreVideos)) &&
+                      !DeviceInfo.current.tv &&
+                      MediaQuery.orientationOf(context) == Orientation.landscape)
+                    TextButton(
+                      style: TextButton.styleFrom(foregroundColor: Colors.white),
+                      onPressed: ref.read(fullscreenSuggestionsProvider.notifier).show,
+                      child: Text(context.vv('More videos')),
+                    ),
                   _IconBtn(
                     widget.fullscreen ? Symbols.fullscreen_exit : Symbols.fullscreen,
                     onTap: () => ref.read(fullscreenProvider.notifier).set(!widget.fullscreen),
@@ -558,7 +616,7 @@ class _AutoplaySwitch extends StatelessWidget {
   Widget build(BuildContext context) => FocusHighlight(
     radius: 24,
     child: Semantics(
-      label: 'Autoplay',
+      label: context.vv('Autoplay'),
       toggled: on,
       child: InkResponse(
         onTap: onTap,
@@ -601,155 +659,6 @@ class _AutoplaySwitch extends StatelessWidget {
       ),
     ),
   );
-}
-
-/// The end-of-video "Up next" card with its countdown, Cancel and Play now (docs/playback.md).
-class _UpNextOverlay extends ConsumerStatefulWidget {
-  const _UpNextOverlay({required this.countdown});
-
-  final UpNextCountdown countdown;
-
-  @override
-  ConsumerState<_UpNextOverlay> createState() => _UpNextOverlayState();
-}
-
-class _UpNextOverlayState extends ConsumerState<_UpNextOverlay> with SingleTickerProviderStateMixin {
-  late final _ring = AnimationController(vsync: this, duration: UpNextCountdownController.length);
-  final _playNow = FocusNode(debugLabel: 'play now');
-
-  @override
-  void initState() {
-    super.initState();
-    _sync();
-    // The remote lands on Play now, like YouTube for TV (autofocus wouldn't: the player already has focus).
-    if (DeviceInfo.current.tv) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _playNow.requestFocus();
-      });
-    }
-  }
-
-  @override
-  void didUpdateWidget(_UpNextOverlay old) {
-    super.didUpdateWidget(old);
-    if (old.countdown != widget.countdown) _sync();
-  }
-
-  /// Runs the ring from wherever the countdown is now (it may have started before this player was built).
-  void _sync() {
-    final total = UpNextCountdownController.length.inMilliseconds;
-    final left = widget.countdown.startsAt.difference(DateTime.now()).inMilliseconds.clamp(0, total);
-    _ring
-      ..value = 1 - left / total
-      ..animateTo(1, duration: Duration(milliseconds: left));
-  }
-
-  @override
-  void dispose() {
-    _ring.dispose();
-    _playNow.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final video = widget.countdown.video;
-    final countdown = ref.read(upNextCountdownProvider.notifier);
-    const white70 = TextStyle(color: Colors.white70, fontSize: 12);
-    // Blocks taps from reaching the player underneath.
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: () {},
-      child: ColoredBox(
-        color: Colors.black.withValues(alpha: 0.8),
-        child: Center(
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: SizedBox(
-                width: 300,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    AnimatedBuilder(
-                      animation: _ring,
-                      builder: (context, _) {
-                        final seconds = ((1 - _ring.value) * UpNextCountdownController.length.inSeconds).ceil();
-                        return Text('Up next in $seconds', style: white70);
-                      },
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      video.title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w500),
-                    ),
-                    if (video.channelName case final channel? when channel.isNotEmpty) ...[
-                      const SizedBox(height: 2),
-                      Text(channel, maxLines: 1, overflow: TextOverflow.ellipsis, style: white70),
-                    ],
-                    const SizedBox(height: 12),
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        FocusHighlight(
-                          radius: 18,
-                          child: TextButton(
-                            onPressed: countdown.cancel,
-                            style: TextButton.styleFrom(foregroundColor: Colors.white),
-                            child: const Text('Cancel'),
-                          ),
-                        ),
-                        const SizedBox(width: 24),
-                        FocusHighlight(
-                          radius: 28,
-                          child: Material(
-                            color: Colors.transparent,
-                            shape: const CircleBorder(),
-                            clipBehavior: Clip.antiAlias,
-                            child: InkWell(
-                              focusNode: _playNow,
-                              onTap: countdown.playNow,
-                              child: SizedBox(
-                                width: 56,
-                                height: 56,
-                                child: Stack(
-                                  alignment: Alignment.center,
-                                  children: [
-                                    SizedBox(
-                                      width: 52,
-                                      height: 52,
-                                      child: AnimatedBuilder(
-                                        animation: _ring,
-                                        builder: (context, _) => CircularProgressIndicator(
-                                          value: _ring.value,
-                                          strokeWidth: 3,
-                                          color: Colors.white,
-                                          backgroundColor: Colors.white24,
-                                        ),
-                                      ),
-                                    ),
-                                    const Icon(Symbols.play_arrow, size: 32, fill: 1, color: Colors.white),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
 }
 
 /// YouTube's LIVE badge: a red dot at the live edge; a grey one once the stream has fallen behind, and then a tap
@@ -932,7 +841,7 @@ class _ErrorOverlay extends ConsumerWidget {
                 final s = ref.read(playbackProvider);
                 if (s != null) ref.read(playbackProvider.notifier).play(s.video, queue: s.queue, index: s.index);
               },
-              child: const Text('Tap to retry', style: TextStyle(color: Colors.white)),
+              child: Text(context.vv('Tap to retry'), style: TextStyle(color: Colors.white)),
             ),
           ],
         ),

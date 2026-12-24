@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import '../../ui/language.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -106,7 +108,7 @@ class PlaylistHeader extends StatelessWidget {
                         minimumSize: const Size(0, 40),
                       ),
                       icon: const Icon(Symbols.play_arrow, fill: 1),
-                      label: const Text('Play all', style: TextStyle(fontWeight: FontWeight.w500)),
+                      label: Text(context.vv('Play all'), style: TextStyle(fontWeight: FontWeight.w500)),
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -119,7 +121,7 @@ class PlaylistHeader extends StatelessWidget {
                         minimumSize: const Size(0, 40),
                       ),
                       icon: const Icon(Symbols.shuffle),
-                      label: const Text('Shuffle', style: TextStyle(fontWeight: FontWeight.w500)),
+                      label: Text(context.vv('Shuffle'), style: TextStyle(fontWeight: FontWeight.w500)),
                     ),
                   ),
                   ...actions,
@@ -274,18 +276,18 @@ class LocalPlaylistScreen extends ConsumerWidget {
               icon: const Icon(Symbols.more_vert),
               onSelected: (a) async {
                 if (a == 'rename') {
-                  final name = await promptText(context, title: 'Rename playlist', initial: playlist.name);
+                  final name = await promptText(context, title: context.vv('Rename playlist'), initial: playlist.name);
                   if (name != null && name.trim().isNotEmpty) await lib.renamePlaylist(id, name.trim());
                 } else if (a == 'delete') {
                   // It can't be undone, so YouTube asks first.
                   final ok = await showDialog<bool>(
                     context: context,
                     builder: (dialog) => AlertDialog(
-                      title: const Text('Delete playlist?'),
+                      title: Text(context.vv('Delete playlist?')),
                       content: Text('"${playlist.name}" will be permanently deleted.'),
                       actions: [
-                        TextButton(onPressed: () => Navigator.pop(dialog, false), child: const Text('Cancel')),
-                        TextButton(onPressed: () => Navigator.pop(dialog, true), child: const Text('Delete')),
+                        TextButton(onPressed: () => Navigator.pop(dialog, false), child: Text(context.vv('Cancel'))),
+                        TextButton(onPressed: () => Navigator.pop(dialog, true), child: Text(context.vv('Delete'))),
                       ],
                     ),
                   );
@@ -322,7 +324,7 @@ class LocalPlaylistScreen extends ConsumerWidget {
                 hasScrollBody: false,
                 child: EmptyView(
                   icon: isLiked ? Symbols.thumb_up : Symbols.video_library,
-                  title: 'No videos in this playlist yet',
+                  title: context.vv('No videos in this playlist yet'),
                   message: isLiked ? 'Videos you like will show up here' : 'Save videos from their ⋮ menu',
                 ),
               )
