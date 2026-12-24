@@ -9,6 +9,130 @@ Map<String, dynamic> fixture(String name) =>
     jsonDecode(File('test/innertube/fixtures/$name.json').readAsStringSync()) as Map<String, dynamic>;
 
 void main() {
+  test('localized live thumbnail badges beat duration but scheduled videos stay offline', () {
+    VideoItem readBadge(String style, String label) =>
+        parseItems([
+              {
+                'lockupViewModel': {
+                  'contentId': 'EiU1kq4LnbU',
+                  'contentType': 'LOCKUP_CONTENT_TYPE_VIDEO',
+                  'metadata': {
+                    'lockupMetadataViewModel': {
+                      'title': {'content': 'Directo de prueba'},
+                    },
+                  },
+                  'contentImage': {
+                    'thumbnailViewModel': {
+                      'overlays': [
+                        {
+                          'thumbnailBottomOverlayViewModel': {
+                            'badges': [
+                              {
+                                'thumbnailBadgeViewModel': {'badgeStyle': style, 'text': label},
+                              },
+                              {
+                                'thumbnailBadgeViewModel': {'text': '24:30'},
+                              },
+                            ],
+                          },
+                        },
+                      ],
+                    },
+                  },
+                },
+              },
+            ]).single
+            as VideoItem;
+    final live = readBadge('THUMBNAIL_OVERLAY_BADGE_STYLE_LIVE', 'EN DIRECTO');
+    expect(live.isLive, isTrue);
+    expect(live.durationText, isNull);
+    final scheduled = readBadge('THUMBNAIL_OVERLAY_BADGE_STYLE_UPCOMING', 'ESTRENO');
+    expect(scheduled.isLive, isFalse);
+    expect(scheduled.durationText, '24:30');
+  });
+
+  test('the live badge from the channel header is propagated to its avatar', () {
+    final page = parseChannel({
+      'header': {
+        'pageHeaderRenderer': {
+          'content': {
+            'pageHeaderViewModel': {
+              'image': {
+                'decoratedAvatarViewModel': {
+                  'liveData': {'liveBadgeText': 'DIRECTO'},
+                },
+              },
+            },
+          },
+        },
+      },
+    }, 'UC-live');
+    expect(page.isLive, isTrue);
+    expect(page.asItem.isLive, isTrue);
+    expect(parseChannel({}, 'UC-offline').isLive, isFalse);
+  });
+
+  test('a video reads its duration from the legacy thumbnail badge', () {
+    final items = parseItems([
+      {
+        'videoRenderer': {
+          'videoId': 'aaaaaaaaaaa',
+          'title': {'simpleText': 'Video de prueba'},
+          'thumbnailOverlays': [
+            {
+              'thumbnailOverlayTimeStatusRenderer': {
+                'text': {'simpleText': '12:24'},
+              },
+            },
+          ],
+        },
+      },
+    ]);
+    expect((items.single as VideoItem).durationText, '12:24');
+  });
+
+  test('Spanish Home lockups separate views and upload age from the channel', () {
+    final home = parseHome({
+      'contents': [
+        {
+          'lockupViewModel': {
+            'contentId': 'aaaaaaaaaaa',
+            'contentType': 'LOCKUP_CONTENT_TYPE_VIDEO',
+            'metadata': {
+              'lockupMetadataViewModel': {
+                'title': {'content': 'Video de prueba'},
+                'metadata': {
+                  'contentMetadataViewModel': {
+                    'metadataRows': [
+                      {
+                        'metadataParts': [
+                          {
+                            'text': {'content': 'Canal de prueba'},
+                          },
+                        ],
+                      },
+                      {
+                        'metadataParts': [
+                          {
+                            'text': {'content': '24 mil vistas • hace 3 semanas'},
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+          },
+        },
+      ],
+    });
+    final video = home.items.single as VideoItem;
+    expect(video.channelName, 'Canal de prueba');
+    expect(video.viewsText, '24 mil vistas');
+    expect(video.publishedText, 'hace 3 semanas');
+  });
+
   test('signed-out home has no videos, only the history nudge', () {
     final home = parseHome(fixture('home'));
     expect(home.items, isEmpty);

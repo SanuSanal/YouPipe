@@ -1,11 +1,15 @@
 import 'dart:async';
 
+import '../../ui/language.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../data/ryd.dart';
 import '../../data/video_info.dart';
+import '../../innertube/innertube.dart' show InnerTubeException;
 import '../../innertube/models.dart';
 import '../../providers.dart';
 import '../../ui/navigation.dart';
@@ -15,6 +19,7 @@ import '../../ui/widgets/html_text.dart';
 import '../../ui/widgets/video_menu.dart';
 import '../../ui/widgets/video_tiles.dart';
 import '../../util/format.dart';
+import '../account/account.dart';
 
 enum WatchSheet { none, description, comments, queue }
 
@@ -165,7 +170,7 @@ class _ChannelRow extends ConsumerWidget {
           padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
           child: Row(
             children: [
-              Avatar(avatar, size: 36, name: name),
+              Avatar(avatar, size: 36, name: name, isLive: info?.isLive ?? video.isLive),
               const SizedBox(width: 12),
               Flexible(
                 child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: YtText.channelName),
@@ -235,13 +240,13 @@ class _Actions extends ConsumerWidget {
             ),
           ),
           const SizedBox(width: 8),
-          PillButton(icon: Symbols.share, label: 'Share', onTap: () => shareVideo(video)),
+          PillButton(icon: Symbols.share, label: context.vv('Share'), onTap: () => shareVideo(video)),
           const SizedBox(width: 8),
           if (downloadStarter != null && !video.isLive) ...[
             downloadPillBuilder?.call(context, ref, video) ??
                 PillButton(
                   icon: Symbols.download,
-                  label: 'Download',
+                  label: context.vv('Download'),
                   onTap: () => downloadStarter!(context, ref, video),
                 ),
             const SizedBox(width: 8),
@@ -250,7 +255,7 @@ class _Actions extends ConsumerWidget {
           const SizedBox(width: 8),
           PillButton(
             icon: Symbols.schedule,
-            label: 'Watch later',
+            label: context.vv('Watch later'),
             onTap: () async {
               await ref.read(libraryProvider).toggleWatchLater(video);
               if (context.mounted) showSnack(context, 'Watch later updated');
@@ -425,6 +430,7 @@ class DescriptionPanel extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final now = ref.watch(playbackProvider);
     final info = ref.watch(currentInfoProvider);
+    final chapters = ref.watch(currentChaptersProvider);
     final votes = now == null ? null : ref.watch(votesProvider(now.video.id)).value;
     final c = context.yt;
     void seek(Duration d) => ref.read(playerControllerProvider)?.seekTo(d);
@@ -433,7 +439,7 @@ class DescriptionPanel extends ConsumerWidget {
     final likes = (info?.likeCount ?? -1) >= 0 ? info!.likeCount : votes?.likes;
     return Column(
       children: [
-        PanelHeader(title: const Text('Description'), onClose: onClose),
+        PanelHeader(title: Text(context.vv('Description')), onClose: onClose),
         Expanded(
           child: ListView(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
@@ -470,23 +476,26 @@ class DescriptionPanel extends ConsumerWidget {
                         onHashtag: (tag) => openSearch(context, ref, query: tag),
                       ),
               ),
-              if (info != null && info.chapters.isNotEmpty) ...[
+              if (chapters.isNotEmpty) ...[
                 const SizedBox(height: 20),
-                const Text('Chapters', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+                Text(context.vv('Chapters'), style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
                 const SizedBox(height: 8),
                 SizedBox(
                   height: 160,
                   child: ListView.separated(
                     scrollDirection: Axis.horizontal,
-                    itemCount: info.chapters.length,
+                    itemCount: chapters.length,
                     separatorBuilder: (_, _) => const SizedBox(width: 8),
                     itemBuilder: (_, i) {
-                      final ch = info.chapters[i];
+                      final ch = chapters[i];
                       return FocusHighlight(
                         radius: 8,
                         child: InkWell(
                           onTap: () {
-                            seek(ch.start);
+                            final controller = ref.read(playerControllerProvider);
+                            if (controller != null) {
+                              unawaited(ref.read(playbackProvider.notifier).playChapter(ch, controller));
+                            }
                             onClose();
                           },
                           child: SizedBox(
@@ -549,22 +558,31 @@ class _CommentsPanelState extends ConsumerState<CommentsPanel> {
   String? _sortToken;
   String? _sortLabel;
   List<SortChip> _sorts = const [];
+  final _posted = <CommentData>[];
 
   @override
   Widget build(BuildContext context) {
     final key = (videoId: widget.videoId, sortToken: _sortToken);
     final comments = ref.watch(commentsProvider(key));
     final notifier = ref.read(commentsProvider(key).notifier);
+    final auth = ref.watch(authProvider);
+    final CommentsKey originalKey = (videoId: widget.videoId, sortToken: null);
+    final original = ref.watch(commentsProvider(originalKey));
+    final createParams = notifier.createParams ?? ref.read(commentsProvider(originalKey).notifier).createParams;
     if (notifier.sorts.isNotEmpty) _sorts = notifier.sorts;
     final count = notifier.count;
-    final items = comments.value?.items ?? const <CommentData>[];
+    final edits = ref.watch(_commentChangesProvider(widget.videoId));
+    final items = [
+      ..._posted,
+      ...?comments.value?.items.where((item) => !_posted.any((post) => post.id == item.id)),
+    ].where((item) => !edits.containsKey(item.id) || edits[item.id] != null).toList();
     return Column(
       children: [
         PanelHeader(
           title: Text.rich(
             TextSpan(
               children: [
-                const TextSpan(text: 'Comments'),
+                TextSpan(text: context.vv('Comments')),
                 if (count != null)
                   TextSpan(
                     text: '  ${shortCount(count)}',
@@ -601,19 +619,89 @@ class _CommentsPanelState extends ConsumerState<CommentsPanel> {
                         ? (comments.isLoading || (comments.value?.loadingMore ?? false)
                               ? const Padding(padding: EdgeInsets.all(24), child: LoadingView())
                               : const SizedBox.shrink())
-                        : CommentTile(items[i]),
+                        : CommentTile(items[i], videoId: widget.videoId, key: ValueKey(items[i].id)),
                   ),
                 ),
         ),
+        if (createParams != null && auth.value?.signedIn == true)
+          _CommentFooter(
+            label: context.vv('Add a comment'),
+            onTap: () async {
+              final videoId = widget.videoId;
+              final result = await _composeComment(context, ref, createParams);
+              if (!context.mounted || widget.videoId != videoId || result == null) return;
+              final posted = result.comment;
+              if (posted != null) {
+                setState(() => _posted.insert(0, posted));
+              } else {
+                ref.invalidate(commentsProvider(key));
+              }
+              showSnack(context, context.vv('Comment sent'));
+            },
+          )
+        else if (auth.value?.signedIn == false && original.hasValue && (items.isNotEmpty || count != null))
+          _CommentFooter(label: context.vv('Sign in to comment'), onTap: () => showYouTubeSignIn(context)),
       ],
     );
   }
 }
 
+class _CommentFooter extends StatelessWidget {
+  const _CommentFooter({required this.label, required this.onTap});
+
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => SafeArea(
+    top: false,
+    minimum: const EdgeInsets.fromLTRB(12, 6, 12, 8),
+    child: Material(
+      color: context.yt.chip,
+      borderRadius: BorderRadius.circular(14),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          child: Row(
+            children: [
+              Icon(Symbols.edit, size: 18, color: context.yt.textSecondary),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(label, style: TextStyle(color: context.yt.textSecondary)),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+final _commentChangesProvider = NotifierProvider.autoDispose.family<_CommentChanges, Map<String, String?>, String>(
+  _CommentChanges.new,
+);
+
+class _CommentChanges extends Notifier<Map<String, String?>> {
+  _CommentChanges(String _);
+
+  @override
+  Map<String, String?> build() {
+    ref.watch(authProvider);
+    return const {};
+  }
+
+  void update(String id, String? text) => state = {...state, id: text};
+}
+
+enum _CommentAction { edit, delete, report }
+
 class CommentTile extends ConsumerStatefulWidget {
-  const CommentTile(this.comment, {super.key, this.isReply = false});
+  const CommentTile(this.comment, {super.key, required this.videoId, this.isReply = false});
 
   final CommentData comment;
+  final String videoId;
   final bool isReply;
 
   @override
@@ -623,10 +711,87 @@ class CommentTile extends ConsumerStatefulWidget {
 class _CommentTileState extends ConsumerState<CommentTile> {
   bool _expanded = false;
   bool _showReplies = false;
+  bool _deleting = false;
+  final _posted = <CommentData>[];
+
+  Future<void> _handleAction(_CommentAction action, String text) async {
+    final cm = widget.comment;
+    final client = ref.read(innerTubeProvider);
+    final account = ref.read(authProvider).value;
+    final session = client.channelSession;
+    final changes = _commentChangesProvider(widget.videoId);
+    switch (action) {
+      case _CommentAction.edit:
+        final result = await _composeComment(context, ref, '', editing: cm, initialText: text, videoId: widget.videoId);
+        if (!mounted) return;
+        if (account == ref.read(authProvider).value && client.channelSession == session && result?.editedText != null) {
+          final updated = result!.editedText!;
+          ref.read(changes.notifier).update(cm.id, updated);
+        }
+      case _CommentAction.delete:
+        final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: Text(context.vv('Delete comment?')),
+            content: Text(context.vv('This removes the comment from YouTube.')),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(context, false), child: Text(context.vv('Cancel'))),
+              TextButton(onPressed: () => Navigator.pop(context, true), child: Text(context.vv('Delete'))),
+            ],
+          ),
+        );
+        if (!mounted ||
+            confirmed != true ||
+            account != ref.read(authProvider).value ||
+            client.channelSession != session) {
+          return;
+        }
+        setState(() => _deleting = true);
+        try {
+          await client.deleteComment(widget.videoId, cm);
+          if (mounted && account == ref.read(authProvider).value && client.channelSession == session) {
+            ref.read(changes.notifier).update(cm.id, null);
+            showSnack(context, context.vv('Comment deleted'));
+          }
+        } catch (_) {
+          if (mounted) showSnack(context, context.vv('YouTube did not confirm the deletion.'));
+        } finally {
+          if (mounted) setState(() => _deleting = false);
+        }
+      case _CommentAction.report:
+        final videoId = widget.videoId;
+        final open = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: Text(context.vv('Report comment')),
+            content: Text(context.vv('Open this comment on YouTube to choose a reason and send the report.')),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(context, false), child: Text(context.vv('Cancel'))),
+              TextButton(onPressed: () => Navigator.pop(context, true), child: Text(context.vv('Open on YouTube'))),
+            ],
+          ),
+        );
+        if (!mounted || open != true) return;
+        final url = Uri.https('www.youtube.com', '/watch', {'v': videoId, 'lc': cm.id});
+        try {
+          if (await launchUrl(url, mode: LaunchMode.inAppBrowserView)) return;
+        } catch (_) {}
+        if (mounted) showSnack(context, context.vv('Could not open the comment on YouTube.'));
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final cm = widget.comment;
+    final change = ref.watch(
+      _commentChangesProvider(widget.videoId).select((changes) => (changes.containsKey(cm.id), changes[cm.id])),
+    );
+    if (change.$1 && change.$2 == null) return const SizedBox.shrink();
+    final text = change.$2 ?? cm.text;
+    final signedIn = ref.watch(authProvider).value?.signedIn == true;
+    final canReply = cm.replyParams != null && signedIn;
+    final own = cm.isOwn && signedIn && cm.id.isNotEmpty;
+    final report = cm.canReport && !cm.isOwn && cm.id.isNotEmpty;
     final c = context.yt;
     final meta = YtText.meta.copyWith(color: c.textSecondary);
     return Padding(
@@ -656,33 +821,61 @@ class _CommentTileState extends ConsumerState<CommentTile> {
                       ],
                     ),
                   ),
-                Row(
+                Stack(
                   children: [
-                    Flexible(
-                      child: cm.isCreator
-                          ? Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-                              decoration: BoxDecoration(color: c.chip, borderRadius: BorderRadius.circular(10)),
-                              child: Text(cm.author, style: meta.copyWith(color: c.textPrimary)),
-                            )
-                          : Text(cm.author, style: meta, overflow: TextOverflow.ellipsis),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Padding(
+                          padding: EdgeInsetsDirectional.only(end: own || report ? 44 : 0),
+                          child: _CommentByline(comment: cm, style: meta),
+                        ),
+                        const SizedBox(height: 2),
+                        GestureDetector(
+                          onTap: () => setState(() => _expanded = !_expanded),
+                          child: HtmlText(
+                            text,
+                            maxLines: _expanded ? null : 4,
+                            style: const TextStyle(fontSize: 14, height: 1.35),
+                            onTimestamp: (d) => ref.read(playerControllerProvider)?.seekTo(d),
+                          ),
+                        ),
+                      ],
                     ),
-                    if (cm.verified) ...[
-                      const SizedBox(width: 2),
-                      Icon(Symbols.check_circle, size: 12, fill: 1, color: c.textSecondary),
-                    ],
-                    Text(' · ${cm.published ?? ''}', style: meta),
+                    if (own || report)
+                      PositionedDirectional(
+                        top: 0,
+                        end: 0,
+                        child: PopupMenuButton<_CommentAction>(
+                          tooltip: context.vv('Comment options'),
+                          position: PopupMenuPosition.under,
+                          enabled: !_deleting,
+                          onSelected: (action) => _handleAction(action, text),
+                          itemBuilder: (context) => [
+                            if (own) ...[
+                              PopupMenuItem(
+                                value: _CommentAction.edit,
+                                child: _CommentMenuLabel(icon: Symbols.edit, label: context.vv('Edit')),
+                              ),
+                              PopupMenuItem(
+                                value: _CommentAction.delete,
+                                child: _CommentMenuLabel(icon: Symbols.delete, label: context.vv('Delete')),
+                              ),
+                            ],
+                            if (report)
+                              PopupMenuItem(
+                                value: _CommentAction.report,
+                                child: _CommentMenuLabel(icon: Symbols.flag, label: context.vv('Report')),
+                              ),
+                          ],
+                          child: const SizedBox(
+                            width: 44,
+                            height: 44,
+                            child: Align(alignment: Alignment.topCenter, child: Icon(Symbols.more_horiz, size: 20)),
+                          ),
+                        ),
+                      ),
                   ],
-                ),
-                const SizedBox(height: 2),
-                GestureDetector(
-                  onTap: () => setState(() => _expanded = !_expanded),
-                  child: HtmlText(
-                    cm.text,
-                    maxLines: _expanded ? null : 4,
-                    style: const TextStyle(fontSize: 14, height: 1.35),
-                    onTimestamp: (d) => ref.read(playerControllerProvider)?.seekTo(d),
-                  ),
                 ),
                 const SizedBox(height: 6),
                 Row(
@@ -698,9 +891,24 @@ class _CommentTileState extends ConsumerState<CommentTile> {
                       const SizedBox(width: 20),
                       const Icon(Symbols.favorite, size: 16, fill: 1, color: YtColors.red),
                     ],
+                    if (canReply)
+                      IconButton(
+                        tooltip: context.vv('Reply'),
+                        icon: const Icon(Symbols.chat_bubble, size: 18),
+                        onPressed: () async {
+                          final result = await _composeComment(context, ref, cm.replyParams!, replyTo: cm.author);
+                          if (!context.mounted || result == null) return;
+                          setState(() {
+                            if (result.comment case final comment?) _posted.add(comment);
+                            _showReplies = true;
+                          });
+                          if (cm.repliesToken case final token?) ref.invalidate(repliesProvider(token));
+                          showSnack(context, context.vv('Reply sent'));
+                        },
+                      ),
                   ],
                 ),
-                if (cm.repliesToken != null && cm.replyCount > 0 && !widget.isReply)
+                if (cm.repliesToken != null && (cm.replyCount > 0 || _posted.isNotEmpty) && !widget.isReply)
                   TextButton(
                     style: TextButton.styleFrom(
                       padding: EdgeInsets.zero,
@@ -720,7 +928,11 @@ class _CommentTileState extends ConsumerState<CommentTile> {
                       ],
                     ),
                   ),
-                if (_showReplies && cm.repliesToken != null) _Replies(token: cm.repliesToken!),
+                if (_showReplies && cm.repliesToken != null)
+                  _Replies(token: cm.repliesToken!, local: _posted, videoId: widget.videoId),
+                if (_showReplies && cm.repliesToken == null)
+                  for (final reply in _posted)
+                    CommentTile(reply, key: ValueKey(reply.id), videoId: widget.videoId, isReply: true),
               ],
             ),
           ),
@@ -730,10 +942,76 @@ class _CommentTileState extends ConsumerState<CommentTile> {
   }
 }
 
+class _CommentByline extends StatelessWidget {
+  const _CommentByline({required this.comment, required this.style});
+
+  final CommentData comment;
+  final TextStyle style;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.yt;
+    final published = comment.published?.trim();
+    final author = Text(
+      comment.author,
+      style: comment.isCreator ? style.copyWith(color: colors.textPrimary) : style,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    );
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 20),
+      child: LayoutBuilder(
+        builder: (context, bounds) => Row(
+          children: [
+            Flexible(
+              child: comment.isCreator
+                  ? Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                      decoration: BoxDecoration(color: colors.chip, borderRadius: BorderRadius.circular(10)),
+                      child: author,
+                    )
+                  : author,
+            ),
+            if (comment.verified) ...[
+              const SizedBox(width: 3),
+              Icon(Symbols.check_circle, size: 12, fill: 1, color: colors.textSecondary),
+            ],
+            if (published != null && published.isNotEmpty) ...[
+              const SizedBox(width: 4),
+              ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: bounds.maxWidth * 0.48),
+                child: Text('· $published', style: style, maxLines: 1, overflow: TextOverflow.ellipsis),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _CommentMenuLabel extends StatelessWidget {
+  const _CommentMenuLabel({required this.icon, required this.label});
+
+  final IconData icon;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    children: [
+      Icon(icon, size: 20),
+      const SizedBox(width: 12),
+      Flexible(child: Text(label)),
+    ],
+  );
+}
+
 class _Replies extends ConsumerWidget {
-  const _Replies({required this.token});
+  const _Replies({required this.token, required this.local, required this.videoId});
 
   final String token;
+  final List<CommentData> local;
+  final String videoId;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -742,17 +1020,201 @@ class _Replies extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        for (final r in items) CommentTile(r, isReply: true),
+        for (final r in items) CommentTile(r, videoId: videoId, key: ValueKey(r.id), isReply: true),
+        for (final r in local)
+          if (!items.any((item) => item.id == r.id))
+            CommentTile(r, videoId: videoId, key: ValueKey(r.id), isReply: true),
         if (replies.isLoading) const Padding(padding: EdgeInsets.all(12), child: LoadingView()),
         if (replies.value?.hasMore ?? false)
           TextButton(
             onPressed: () => ref.read(repliesProvider(token).notifier).loadMore(),
             style: TextButton.styleFrom(foregroundColor: context.yt.link),
-            child: const Text('Show more replies'),
+            child: Text(context.vv('Show more replies')),
           ),
       ],
     );
   }
+}
+
+typedef _CommentResult = ({CommentData? comment, String? editedText});
+
+Future<_CommentResult?> _composeComment(
+  BuildContext context,
+  WidgetRef ref,
+  String params, {
+  String? replyTo,
+  CommentData? editing,
+  String? initialText,
+  String? videoId,
+}) {
+  final auth = ref.read(authProvider).value;
+  final client = ref.read(innerTubeProvider);
+  final session = client.channelSession;
+  return showModalBottomSheet<_CommentResult>(
+    context: context,
+    isScrollControlled: true,
+    isDismissible: false,
+    enableDrag: false,
+    useSafeArea: true,
+    backgroundColor: context.yt.raised,
+    builder: (context) => _CommentComposer(
+      account: auth?.account,
+      replyTo: replyTo,
+      initialText: initialText,
+      onSend: (text) async {
+        if (!context.mounted || ref.read(authProvider).value != auth || client.channelSession != session) {
+          throw InnerTubeException('Account changed', statusCode: 401);
+        }
+        if (editing != null && videoId != null) {
+          await client.editComment(videoId, editing, text);
+          return (comment: null, editedText: text.trim());
+        }
+        return (comment: await client.postComment(params, text, reply: replyTo != null), editedText: null);
+      },
+    ),
+  );
+}
+
+class _CommentComposer extends StatefulWidget {
+  const _CommentComposer({
+    required this.account,
+    required this.replyTo,
+    required this.initialText,
+    required this.onSend,
+  });
+
+  final AccountInfo? account;
+  final String? replyTo;
+  final String? initialText;
+  final Future<_CommentResult> Function(String text) onSend;
+
+  @override
+  State<_CommentComposer> createState() => _CommentComposerState();
+}
+
+class _CommentComposerState extends State<_CommentComposer> {
+  late final _text = TextEditingController(text: widget.initialText);
+  bool get _canSend => !_sending && _text.text.trim().isNotEmpty && _text.text.trim() != widget.initialText?.trim();
+  bool _sending = false;
+  String? _error;
+
+  Future<void> _send() async {
+    if (!_canSend) return;
+    setState(() {
+      _sending = true;
+      _error = null;
+    });
+    try {
+      final result = await widget.onSend(_text.text);
+      if (mounted) Navigator.of(context).pop(result);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _sending = false;
+        _error = error is InnerTubeException && error.statusCode == 401
+            ? 'Check your YouTube session and try again.'
+            : 'The comment could not be confirmed. Check the thread before trying again.';
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: !_sending,
+    child: Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: SafeArea(
+        top: false,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(14, 8, 10, 10),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      widget.initialText != null
+                          ? context.vv('Edit comment')
+                          : widget.replyTo == null
+                          ? context.vv('Add a comment')
+                          : context.vv('Replying to {name}').replaceFirst('{name}', widget.replyTo!),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.titleSmall,
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: context.vv('Cancel'),
+                    onPressed: _sending ? null : () => Navigator.of(context).pop(),
+                    icon: const Icon(Symbols.close, size: 20),
+                  ),
+                ],
+              ),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  if (widget.account case final account?)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 10, bottom: 8),
+                      child: Semantics(
+                        label: context.vv('Posting as {name}').replaceFirst('{name}', account.name),
+                        child: Avatar(account.photo, size: 32, name: account.name),
+                      ),
+                    ),
+                  Expanded(
+                    child: TextField(
+                      controller: _text,
+                      autofocus: true,
+                      readOnly: _sending,
+                      maxLines: 4,
+                      minLines: 1,
+                      maxLength: 10000,
+                      onChanged: (_) => setState(() {}),
+                      decoration: InputDecoration(
+                        hintText: context.vv(widget.replyTo == null ? 'Write a comment' : 'Write a reply'),
+                        counterText: '',
+                        filled: true,
+                        fillColor: context.yt.chip,
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          borderSide: BorderSide.none,
+                        ),
+                      ),
+                    ),
+                  ),
+                  IconButton.filled(
+                    tooltip: context.vv(
+                      _sending
+                          ? 'Sending…'
+                          : widget.initialText != null
+                          ? 'Save changes'
+                          : widget.replyTo == null
+                          ? 'Post comment'
+                          : 'Send reply',
+                    ),
+                    onPressed: _canSend ? _send : null,
+                    icon: _sending
+                        ? const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                        : Icon(widget.initialText == null ? Symbols.send : Symbols.check, size: 20),
+                  ),
+                ],
+              ),
+              if (_error != null)
+                Text(context.vv(_error!), style: TextStyle(color: Theme.of(context).colorScheme.error)),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 class QueuePanel extends ConsumerWidget {

@@ -8,7 +8,7 @@
   - The wordmark is the mark plus "YouPipe" in Roboto Bold (`Wordmark` widget).
   - The Shorts glyph is our own: a phone-shaped outline with a play triangle (`ShortsIcon`), not YouTube's mark.
   - **Never ship** YouTube logos, YouTube's Shorts icon or YouTube Sans. Use Roboto and Material Symbols (`material_symbols_icons`, outlined, weight 300; `fill: 1` for selected).
-- **App name:** "YouPipe", applicationId `com.youpipe.app`.
+- **Channel picker:** Tap the signed-in account photo in You.
 - **Icons:**
   - Adaptive launcher icon: white background with the red mark (`logo_foreground.svg`), plus a monochrome themed icon (`logo_monochrome.svg`, pipe cut out).
   - Splash: the mark on white, or on `#0F0F0F` in dark mode.
@@ -19,6 +19,9 @@
   3. Run `dart run flutter_native_splash:create`.
 
 ## Theme (`lib/ui/theme/yt_theme.dart`)
+
+Live videos show an “En directo” badge at the lower-right of their thumbnails. Channel avatars show a red live ring
+when YouTube supplies a live avatar or identifies an active broadcast by that channel in the visible feed.
 
 Both themes follow the device setting by default (Settings → Appearance). Read the tokens with `context.yt`.
 
@@ -62,12 +65,12 @@ Both themes follow the device setting by default (Settings → Appearance). Read
     - A tap on the card shows its controls for 3 s: expand (top left), close (top right), and previous · play/pause · next. A tap on the shown controls opens the watch page. While paused they stay up, like the full player's, so the play button stays in view (before 2026-11-05 they hid after 3 s even when paused).
     - **Room at the end of pages:** while the card shows, the shell sets the pages' bottom padding to its height plus margins, so plain lists end above it and sliver pages end with `SliverBottomInset`. The last item (Settings on You, say) can always scroll clear of the card.
     - **Swipe up** on the card expands it (it follows the finger); **swipe down** closes it (it slides down and fades, then playback stops); **drag sideways** moves it between the bottom-left and bottom-right corners.
-    - Drag the expanded video down to minimise; swipe it up to go fullscreen. In fullscreen, swipe down to leave.
+    - Swipe up on the expanded video to enter fullscreen. Settings → Playback offers separate switches for swiping down to exit fullscreen (off by default) and **More videos** (on by default). In landscape on phones and tablets, More videos opens via a swipe up, its button, or when playback ends with Autoplay off and no next video queued. Swipe down, Close or Back dismisses the layer. The centered countdown pauses while the layer is open and only reappears after the layer slides away.
     - One keyed `GestureDetector` wraps the video at every size, so a drag survives the switch between the mini card, the morphing video and `PlayerView`.
     - The nav bar slides away as it expands. The status bar over the expanded player is black with light icons; the system navigation bar keeps the theme's colour (`_panelOverlay`; Flutter's `SystemUiOverlayStyle.light`/`.dark` painted it black under the light watch page until 2026-10-05).
     - The mini player is hidden on the Shorts tab.
     - **A TV has no mini player.** When the watch page closes there (Back, the minimise arrow, or a page opened from it), playback stops.
-  - **Fullscreen** switches to landscape (phones and tablets; never on a TV) and immersive mode. It follows the sensor to either side, even with rotation lock on, like YouTube (`sensorLandscape`, `SCREEN_ORIENTATION_SENSOR_LANDSCAPE`); before 2026-10-05 it used Flutter's landscapeLeft + landscapeRight, which honours the lock and stayed on one side.
+  - **Fullscreen** switches to landscape and immersive mode on phones and tablets. Once the device is physically in landscape, the sensor can rotate the screen back to portrait. Returning to portrait closes fullscreen.
   - **PiP** shows only the video.
   - **Back order:** a locked screen (shows the unlock button) → fullscreen → open panel (description/comments/queue) → expanded player → pages → Home → exit. On a TV, Back from the expanded player closes the video instead of shrinking it.
   - **Android 16's predictive back** asks the app up front whether it will handle Back. The shell's `PopScope` claims it whenever fullscreen, the expanded player or another tab is showing; otherwise Back would close the app instead of reaching the `BackButtonListener` (found on the Android 16 TV emulator, 2026-10-04).
@@ -77,7 +80,7 @@ Both themes follow the device setting by default (Settings → Appearance). Read
 - **Form factor:**
   - TV comes from the platform: `youpipe/system` → `device` (television UI mode or the leanback feature; Fire TV too), read once in `main.dart` as `DeviceInfo.current`.
   - Tablet means a shortest side of at least 600 dp; everything else is a phone.
-- **Orientation:** phones stay portrait (fullscreen turns to landscape), tablets rotate freely, TVs are left alone (`appOrientations`).
+- **Orientation:** YouPipe follows system rotation in upright portrait and both landscape directions on phones. Rotating an expanded horizontal video enters fullscreen and returning to portrait exits it. The watch page uses two columns when it is open in landscape outside fullscreen. Manual fullscreen can still force landscape. Tablets rotate freely, and TVs are left alone.
 - **Feed grids:**
   - `feedColumns`: 1 below 600 dp; on tablets 2 across in portrait and 3 in landscape (from 900 dp wide; a narrower landscape window keeps 2), like YouTube's tablet app (2026-11-25; before, it went by width alone, up to 4). TVs always get 4 across: they report very different widths in dp, and at 6 the thumbnails were too small from the sofa (2026-10-04).
   - `VideoGridSliver` lays videos out (on phones, today's full-width cards); `VideosWithShortsSliver` puts the Shorts shelf after the first grid row (Home, Subscriptions); `FeedSliver` turns search results and channel tabs into grids with Shorts, shelves and rows between (`feedRuns`).
@@ -127,14 +130,17 @@ Both themes follow the device setting by default (Settings → Appearance). Read
   - The channel row with Subscribe.
   - Pills: like | dislike (Return YouTube Dislike), Share, Download (with progress), Save, Watch later.
   - The comments card (opens the Comments panel, with Top/Newest chips), the Queue card, and related cards.
+  - The Comments panel has a fixed footer for adding a comment and a reply icon on each eligible comment. The composer slides up from the bottom, stays above the keyboard, and keeps the draft on a failed submission.
+  - A comment's overflow menu exposes Edit and Delete for the active channel's own comments. Deletion requires confirmation. Report on another person's comment opens that comment on YouTube for the official reporting flow.
   - **Panels open under the player** (the player keeps playing), as in YouTube.
 - **Player controls (`player_view.dart`):**
   - Tap to show; they auto-hide after 3 s.
   - Minimise chevron, CC, Cast, settings; in fullscreen also the title and a lock button (not on a TV).
   - Previous / play / next. Previous is dimmed and disabled with no video to go back to (playback.md), here and in the mini player.
   - Time, fullscreen, and the seek bar: red, buffered range, chapter gaps, SponsorBlock colours, and a storyboard preview with time and chapter while dragging.
+  - In landscape fullscreen, Chapters opens a right-side list next to the visible video. Portrait uses a bottom sheet with the same thumbnail and timestamp rows. Back closes the landscape panel before exiting fullscreen.
   - Double-tap ±10 s with a ripple; hold for 2× speed.
-  - **Settings sheet:** Quality, Playback speed, Captions, Loop, Sleep timer. It scrolls, since the landscape sheet is shorter than its items.
+  - **Settings sheet:** Quality, Playback speed, Captions, Loop, Sleep timer. A compact panel is centred at the bottom in landscape. Current values stay beside their labels and the list scrolls on short screens.
   - **Lock screen** (`screenLockProvider`, the lock button in the fullscreen top row, not in the settings sheet, so it's one tap away): the controls, double-tap seek, 2× hold, the Up next card and the swipe down out of fullscreen stop working. A touch or Back shows a lock button with "Screen locked / Tap to unlock" for 3 s; tapping it unlocks and shows the controls. Media keys still work. Only the remote's and keyboard's navigation keys (arrows, Select/Enter, Space, Tab) are held back; the volume buttons and every other key go on to Android (until 2026-11-25 the lock claimed every key, which silenced the volume buttons). Leaving fullscreen unlocks.
 - **Shorts:**
   - A vertical pager, black, with the right rail: like, dislike, comments, share, ⋮. The rail's circles are dark (black 30 %) and its labels have a shadow, so they read over bright videos.
@@ -145,6 +151,7 @@ Both themes follow the device setting by default (Settings → Appearance). Read
   - A rounded grey field; history rows with a clock icon (long-press to remove) and suggestions with ↖ to fill. Searching closes the keyboard.
   - **Results:** feed cards, channel rows with Subscribe, and Shorts and titled shelves. The filter sheet uses YouTube's own groups. `StatusBarScrim` keeps the status bar filled once the search bar floats away.
 - **Channel:**
+  - The header shows a larger banner and a two-line description preview. Spanish channel tabs are matched to the same content types as English. The Videos tab is used when the channel response provides no supported tabs.
   - Banner (rounded), avatar 72, name, handle · subscribers · videos, an About sheet, and full-width Subscribe.
   - Scrollable tabs (Home shelves, Videos/Shorts/Live with Latest/Popular/Oldest chips, Releases, Playlists, Podcasts).
   - Shorts show in a 3-column grid.
@@ -166,3 +173,22 @@ Both themes follow the device setting by default (Settings → Appearance). Read
   - Playback (resume where you left off). Autoplay is switched in the player, like YouTube.
   - Video quality preferences (YouTube's three).
   - SponsorBlock, Updates, history controls, About (licences).
+# YouTube notifications
+
+On mobile, signed-in users can open the active channel's YouTube notification inbox from the top-bar bell.
+The unread badge refreshes while the app is in the foreground. Opening or pulling down the inbox also refreshes it.
+Video and Shorts notifications open in the player. The inbox reflects YouTube's notification settings for that channel.
+The bell includes read and non-video notices from YouTube's inbox. Load more follows the inbox continuation for older notices.
+The inbox switch enables Android alerts for newly received video notices from subscribed channels, in YouTube's inbox order.
+Read status controls the inbox badge. Notification IDs prevent duplicate Android alerts.
+Settings → Notifications → Shorts alerts controls Android delivery for subscription Shorts in both foreground and
+background. Existing installations default to enabled. Shorts are still present in YouTube's inbox.
+Each alert has its own Android group key so concurrent uploads appear as separate cards.
+Android displays the time each card arrived, using its native notification timestamp.
+The subscriptions feed supplies metadata when it has the upload; otherwise the watch page identifies the channel.
+The first refresh sets the baseline. The expanded alert includes channel and video artwork when available.
+Play opens the player, Watch later saves to YouTube and the local list, and Mute silences that channel in YouPipe.
+The foreground inbox refreshes on resume. With alerts enabled, Android WorkManager also checks the inbox
+approximately every 15 minutes when YouPipe is off-screen, including after removal from Recents.
+Leaving the app also queues a check if no background check has recently succeeded.
+Android can defer the check. Force stop in system settings suspends it until the user opens YouPipe again.

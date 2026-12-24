@@ -2,7 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
-/// What the app runs on (docs/ui.md). Phones keep the portrait YouTube layout; tablets and TVs get grids and the
+/// What the app runs on (docs/ui.md). Tablets and TVs get grids and the
 /// two-column watch page on wide screens; TVs also get the side rail and are driven by the remote.
 enum FormFactor { phone, tablet, tv }
 
@@ -65,10 +65,12 @@ const maxBottomNavWidth = 480.0;
 /// The widest a list of rows (playlist, history, settings) gets before it's centred.
 const maxRowContentWidth = 840.0;
 
-/// Orientations the app allows outside fullscreen: phones stay portrait like YouTube; tablets rotate freely; TVs
+/// Orientations the app allows outside fullscreen: phones support upright portrait and both landscape directions;
+/// tablets rotate freely and TVs
 /// are left alone (an empty list means "whatever the device does").
-List<DeviceOrientation> appOrientations(FormFactor f) =>
-    f == FormFactor.phone ? const [DeviceOrientation.portraitUp] : const [];
+List<DeviceOrientation> appOrientations(FormFactor f) => f == FormFactor.phone
+    ? const [DeviceOrientation.portraitUp, DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]
+    : const [];
 
 /// Fullscreen: landscape either way up, following the sensor even with rotation lock on, like YouTube
 /// (`youpipe/system` → `landscape`). Flutter's landscapeLeft + landscapeRight honours the lock, so it never flips.
@@ -78,5 +80,13 @@ Future<void> sensorLandscape() async {
   } on Exception catch (e) {
     debugPrint('YouPipe: sensor landscape unavailable: $e');
     await SystemChrome.setPreferredOrientations([DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
+  }
+}
+
+Future<void> stopSensorLandscape() async {
+  try {
+    await const MethodChannel('youpipe/system').invokeMethod<void>('stopLandscape');
+  } on MissingPluginException {
+    // Other platforms restore their orientation through SystemChrome.
   }
 }

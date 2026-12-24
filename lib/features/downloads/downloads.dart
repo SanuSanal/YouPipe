@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import '../../ui/language.dart';
+
 import 'package:drift/drift.dart' show OrderingTerm, Value, innerJoin;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -265,7 +267,7 @@ Future<void> _showManage(BuildContext context, WidgetRef ref, DownloadEntry d) =
         if (d.row.state == DownloadState.failed)
           ListTile(
             leading: const Icon(Symbols.refresh),
-            title: const Text('Retry download'),
+            title: Text(context.vv('Retry download')),
             onTap: () {
               Navigator.of(sheet).pop();
               _retry(ref, d);
@@ -320,14 +322,14 @@ class DownloadsScreen extends ConsumerWidget {
     final used = all.fold<int>(0, (sum, d) => sum + (d.row.state == DownloadState.done ? d.row.sizeBytes : 0));
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Downloads'),
+        title: Text(context.vv('Downloads')),
         leading: IconButton(onPressed: () => context.pop(), icon: const Icon(Symbols.arrow_back)),
       ),
       body: MaxContentWidth(
         child: all.isEmpty
-            ? const EmptyView(
+            ? EmptyView(
                 icon: Symbols.download,
-                title: 'No downloads',
+                title: context.vv('No downloads'),
                 message: 'Videos you download show up here, and play without a connection.',
               )
             : ListView(

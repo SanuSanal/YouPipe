@@ -1,188 +1,107 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../ui/theme/yt_theme.dart';
-import 'update.dart';
 import 'updater.dart';
+import 'update.dart';
+import '../../ui/language.dart';
 
-/// "Update available": what's new, then Later / Skip this version / Update. Update downloads the APK for
-/// this phone, checks it and opens Android's install screen. Closing the sheet doesn't stop a download.
-Future<void> showUpdateSheet(BuildContext context, AvailableUpdate update) => showModalBottomSheet<void>(
-  context: context,
-  useRootNavigator: true,
-  isScrollControlled: true,
-  builder: (_) => SafeArea(child: _UpdateSheet(update)),
-);
-
-String _mb(int bytes) => '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
-
-class _UpdateSheet extends ConsumerWidget {
-  const _UpdateSheet(this.update);
-
-  final AvailableUpdate update;
+class RequiredUpdateScreen extends ConsumerWidget {
+  const RequiredUpdateScreen({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(updateProvider);
     final controller = ref.read(updateProvider.notifier);
-    final theme = Theme.of(context);
-    final notes = cleanReleaseNotes(update.release.notes);
-
-    final Widget actions = switch (state) {
-      UpdateDownloading(:final received, :final total, :final progress) => _Progress(
-        label: total > 0 ? 'Downloading… ${_mb(received)} of ${_mb(total)}' : 'Downloading…',
-        value: progress,
-        onCancel: controller.cancelDownload,
-      ),
-      UpdateInstalling() => const _Progress(label: 'Opening the installer…'),
-      UpdateFailed(:final error) => _Failure(
-        error: error,
-        onRetry: () => controller.downloadAndInstall(update),
-        onOpenReleases: () => ref.read(updaterProvider).openUrl(update.release.pageUrl),
-      ),
-      // Skip on the left, Later and Update on the right; with large text they wrap onto two lines instead of
-      // overflowing.
-      _ => OverflowBar(
-        alignment: MainAxisAlignment.spaceBetween,
-        overflowAlignment: OverflowBarAlignment.end,
-        children: [
-          TextButton(
-            onPressed: () async {
-              await controller.skip(update);
-              if (context.mounted) Navigator.of(context).pop();
-            },
-            style: TextButton.styleFrom(foregroundColor: context.yt.textSecondary),
-            child: const Text('Skip this version'),
-          ),
-          OverflowBar(
-            spacing: 8,
-            overflowAlignment: OverflowBarAlignment.end,
-            children: [
-              TextButton(
-                onPressed: () => Navigator.of(context).pop(),
-                style: TextButton.styleFrom(foregroundColor: context.yt.textPrimary),
-                child: const Text('Later'),
-              ),
-              FilledButton(
-                onPressed: () => controller.downloadAndInstall(update),
-                style: FilledButton.styleFrom(
-                  backgroundColor: context.yt.textPrimary,
-                  foregroundColor: context.yt.background,
-                  shape: const StadiumBorder(),
-                ),
-                child: const Text('Update'),
-              ),
-            ],
-          ),
-        ],
-      ),
+    final language = Localizations.localeOf(context).languageCode;
+    String text(String en, String es) => language == 'es' ? es : en;
+    final update = switch (state) {
+      UpdateAvailable(:final update) || UpdateDownloading(:final update) || UpdateInstalling(:final update) => update,
+      UpdateFailed(:final update) => update,
+      _ => null,
     };
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('Update available', style: theme.textTheme.titleLarge),
-          const SizedBox(height: 4),
-          Text('Version ${update.version} • ${_mb(update.apk.size)}', style: theme.textTheme.bodyMedium),
-          if (notes.isNotEmpty) ...[
-            const SizedBox(height: 16),
-            Text("What's new", style: theme.textTheme.titleSmall),
-            const SizedBox(height: 8),
-            ConstrainedBox(
-              constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.3),
-              child: SingleChildScrollView(child: Text(notes, style: theme.textTheme.bodyMedium)),
-            ),
-          ],
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton(
-              onPressed: () => ref.read(updaterProvider).openUrl(update.release.pageUrl),
-              style: TextButton.styleFrom(foregroundColor: context.yt.textSecondary, padding: EdgeInsets.zero),
-              child: const Text('Full release notes'),
-            ),
-          ),
-          const SizedBox(height: 8),
-          actions,
-        ],
+    final version =
+        update?.version ??
+        switch (state) {
+          UpdateChecking(:final requiredVersion) => requiredVersion,
+          UpdateFailed(:final requiredVersion) => requiredVersion,
+          _ => null,
+        };
+    final error = state is UpdateFailed ? state.error : null;
+    final message = switch (error?.code) {
+      'INSTALL_PERMISSION' => text(
+        'Allow installs from YouPipe in Android, then try again.',
+        'Permite las instalaciones desde YouPipe en Android y vuelve a intentarlo.',
       ),
-    );
-  }
-}
-
-class _Progress extends StatelessWidget {
-  const _Progress({required this.label, this.value, this.onCancel});
-
-  final String label;
-  final double? value;
-  final VoidCallback? onCancel;
-
-  @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      LinearProgressIndicator(
-        value: value,
-        color: YtColors.red,
-        backgroundColor: context.yt.divider,
-        borderRadius: BorderRadius.circular(2),
+      'SIGNATURE_MISMATCH' => text(
+        'Android rejected the update because its signing key differs from the installed copy.',
+        'Android rechazó la actualización porque su firma es distinta a la de la app instalada.',
       ),
-      const SizedBox(height: 8),
-      Row(
-        children: [
-          Expanded(child: Text(label, style: Theme.of(context).textTheme.bodyMedium)),
-          if (onCancel != null)
-            TextButton(
-              onPressed: onCancel,
-              style: TextButton.styleFrom(foregroundColor: context.yt.textPrimary),
-              child: const Text('Cancel'),
+      'DOWNGRADE' => text('The APK build number is too low.', 'El número de compilación del APK es demasiado bajo.'),
+      'NETWORK' => text('Check your connection and try again.', 'Revisa tu conexión y vuelve a intentarlo.'),
+      'NO_APK' => text('The required APK is unavailable.', 'El APK requerido no está disponible.'),
+      'UNVERIFIED' ||
+      'HASH_MISMATCH' ||
+      'INVALID_APK' => text('The APK could not be verified.', 'No se pudo verificar el APK.'),
+      _ => error?.message,
+    };
+    final waiting = state is UpdateChecking || state is UpdateDownloading || state is UpdateInstalling;
+    final notes = update == null ? '' : cleanReleaseNotes(update.release.notes);
+    return Scaffold(
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 480),
+            child: ListView(
+              shrinkWrap: true,
+              padding: const EdgeInsets.all(24),
+              children: [
+                const Icon(Icons.system_update, size: 42),
+                const SizedBox(height: 20),
+                Text(
+                  state is UpdateChecking && version == null
+                      ? text('Checking version…', 'Comprobando versión…')
+                      : text('Update required', 'Actualización obligatoria'),
+                  style: Theme.of(context).textTheme.headlineSmall,
+                  textAlign: TextAlign.center,
+                ),
+                if (version != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    text(
+                      'Install version $version to keep using YouPipe.',
+                      'Instala la versión $version para seguir usando YouPipe.',
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                ],
+                if (notes.isNotEmpty) ...[const SizedBox(height: 16), Text(notes)],
+                if (message != null) ...[const SizedBox(height: 16), Text(message, textAlign: TextAlign.center)],
+                const SizedBox(height: 24),
+                if (waiting) ...[
+                  LinearProgressIndicator(value: state is UpdateDownloading ? state.progress?.clamp(0, 1) : null),
+                  if (state is UpdateDownloading) ...[
+                    const SizedBox(height: 8),
+                    Text(text('Downloading…', 'Descargando…'), textAlign: TextAlign.center),
+                  ],
+                  if (state is UpdateInstalling) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      text('Confirm the installation in Android.', 'Confirma la instalación en Android.'),
+                      textAlign: TextAlign.center,
+                    ),
+                  ],
+                ] else
+                  FilledButton(
+                    onPressed: update == null ? controller.checkRequired : () => controller.downloadAndInstall(update),
+                    child: Text(
+                      error != null ? context.vv('Try again') : text('Download and install', 'Descargar e instalar'),
+                    ),
+                  ),
+              ],
             ),
-        ],
-      ),
-    ],
-  );
-}
-
-class _Failure extends StatelessWidget {
-  const _Failure({required this.error, required this.onRetry, required this.onOpenReleases});
-
-  final UpdateException error;
-  final VoidCallback onRetry;
-  final VoidCallback onOpenReleases;
-
-  String get _message => switch (error.code) {
-    'NETWORK' => "Couldn't download the update. Check your connection and try again.",
-    'HASH_MISMATCH' => 'The download was damaged. Try again.',
-    'SIGNATURE_MISMATCH' =>
-      'This copy of YouPipe was installed from a different build, so Android won\'t update it. '
-          'Uninstall it, then install the latest version from GitHub.',
-    'DOWNGRADE' => 'The installed version is newer than this release.',
-    _ => "The update couldn't be installed (${error.message}).",
-  };
-
-  @override
-  Widget build(BuildContext context) {
-    final reinstall = error.code == 'SIGNATURE_MISMATCH' || error.code == 'DOWNGRADE';
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(_message, style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: context.yt.textPrimary)),
-        const SizedBox(height: 8),
-        Align(
-          alignment: Alignment.centerRight,
-          child: FilledButton(
-            onPressed: reinstall ? onOpenReleases : onRetry,
-            style: FilledButton.styleFrom(
-              backgroundColor: context.yt.textPrimary,
-              foregroundColor: context.yt.background,
-              shape: const StadiumBorder(),
-            ),
-            child: Text(reinstall ? 'Open GitHub' : 'Try again'),
           ),
         ),
-      ],
+      ),
     );
   }
 }

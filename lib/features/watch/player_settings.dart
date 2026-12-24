@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import '../../ui/language.dart';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -169,6 +171,11 @@ class SleepTimerController extends Notifier<DateTime?> {
 Future<void> showPlayerSettings(BuildContext context, WidgetRef ref) => showModalBottomSheet<void>(
   context: context,
   useRootNavigator: true,
+  useSafeArea: true,
+  isScrollControlled: true,
+  constraints: const BoxConstraints(maxWidth: 388),
+  shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+  clipBehavior: Clip.antiAlias,
   builder: (sheet) => Consumer(
     // `live` only draws the sheet: it's disposed with the sheet, so the choices (which act after it has closed) use
     // the player's [ref]. With the sheet's own ref the sleep timer and captions choices threw and did nothing.
@@ -182,61 +189,71 @@ Future<void> showPlayerSettings(BuildContext context, WidgetRef ref) => showModa
       final height = c?.value.size.height.round() ?? 0;
       String sub(String s) => s;
       return SafeArea(
-        // Scrolls in fullscreen, where the landscape sheet is shorter than its items.
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _SettingTile(
-                icon: Symbols.tune,
-                label: 'Quality',
-                value: sub(
-                  '${_qualityLabel(svc.maxHeight, live.read(settingsProvider).quality.maxHeight)}${height > 0 ? ' (${height}p)' : ''}',
-                ),
-                onTap: () {
-                  Navigator.of(sheet).pop();
-                  _showQuality(context, ref, info);
-                },
-              ),
-              _SettingTile(
-                icon: Symbols.slow_motion_video,
-                label: 'Playback speed',
-                value: (c?.value.playbackSpeed ?? 1) == 1 ? 'Normal' : '${c!.value.playbackSpeed}x',
-                onTap: () {
-                  Navigator.of(sheet).pop();
-                  _showSpeed(context, ref);
-                },
-              ),
-              if (info != null && info.captions.isNotEmpty)
+        top: false,
+        child: ListTileTheme.merge(
+          minTileHeight: 48,
+          minLeadingWidth: 22,
+          minVerticalPadding: 4,
+          horizontalTitleGap: 12,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+          titleTextStyle: TextStyle(color: sheet.yt.textPrimary, fontSize: 14, fontWeight: FontWeight.w500),
+          // Keep every row accessible when the video is on a short screen or text is enlarged.
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
                 _SettingTile(
-                  icon: Symbols.closed_caption,
-                  label: 'Captions',
-                  value: caption == null ? 'Off' : caption.name,
+                  icon: Symbols.tune,
+                  label: 'Quality',
+                  value: sub(
+                    '${_qualityLabel(svc.maxHeight, live.read(settingsProvider).quality.maxHeight)}${height > 0 ? ' (${height}p)' : ''}',
+                  ),
                   onTap: () {
                     Navigator.of(sheet).pop();
-                    _showCaptions(context, ref, info);
+                    _showQuality(context, ref, info);
                   },
                 ),
-              SwitchListTile(
-                secondary: const Icon(Symbols.repeat, weight: 300),
-                title: const Text('Loop video'),
-                value: playing?.loop ?? false,
-                onChanged: (_) => ref.read(playbackProvider.notifier).toggleLoop(),
-              ),
-              _SettingTile(
-                icon: Symbols.bedtime,
-                label: 'Sleep timer',
-                value: sleep == null
-                    ? 'Off'
-                    : live.read(sleepTimerProvider.notifier).endOfVideo
-                    ? 'End of video'
-                    : '${sleep.difference(DateTime.now()).inMinutes + 1} min',
-                onTap: () {
-                  Navigator.of(sheet).pop();
-                  _showSleep(context, ref);
-                },
-              ),
-            ],
+                _SettingTile(
+                  icon: Symbols.slow_motion_video,
+                  label: 'Playback speed',
+                  value: (c?.value.playbackSpeed ?? 1) == 1 ? 'Normal' : '${c!.value.playbackSpeed}x',
+                  onTap: () {
+                    Navigator.of(sheet).pop();
+                    _showSpeed(context, ref);
+                  },
+                ),
+                if (info != null && info.captions.isNotEmpty)
+                  _SettingTile(
+                    icon: Symbols.closed_caption,
+                    label: 'Captions',
+                    value: caption == null ? 'Off' : caption.name,
+                    onTap: () {
+                      Navigator.of(sheet).pop();
+                      _showCaptions(context, ref, info);
+                    },
+                  ),
+                SwitchListTile(
+                  secondary: const Icon(Symbols.repeat, weight: 300),
+                  title: Text(context.vv('Loop video')),
+                  value: playing?.loop ?? false,
+                  onChanged: (_) => ref.read(playbackProvider.notifier).toggleLoop(),
+                ),
+                _SettingTile(
+                  icon: Symbols.bedtime,
+                  label: 'Sleep timer',
+                  value: sleep == null
+                      ? 'Off'
+                      : live.read(sleepTimerProvider.notifier).endOfVideo
+                      ? 'End of video'
+                      : '${sleep.difference(DateTime.now()).inMinutes + 1} min',
+                  onTap: () {
+                    Navigator.of(sheet).pop();
+                    _showSleep(context, ref);
+                  },
+                ),
+              ],
+            ),
           ),
         ),
       );
@@ -260,17 +277,30 @@ class _SettingTile extends StatelessWidget {
   final VoidCallback onTap;
 
   @override
-  Widget build(BuildContext context) => ListTile(
-    leading: Icon(icon, weight: 300),
-    title: Text(label),
-    trailing: Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(value, style: TextStyle(color: context.yt.textSecondary, fontSize: 13)),
-        Icon(Symbols.chevron_right, color: context.yt.textSecondary),
-      ],
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, bounds) => ListTile(
+      leading: Icon(icon, weight: 300, size: 22),
+      title: Text(label, maxLines: 2, overflow: TextOverflow.ellipsis),
+      trailing: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: bounds.maxWidth * 0.43),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: Text(
+                value,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: context.yt.textSecondary, fontSize: 13),
+              ),
+            ),
+            const SizedBox(width: 4),
+            Icon(Symbols.chevron_right, size: 18, color: context.yt.textSecondary),
+          ],
+        ),
+      ),
+      onTap: onTap,
     ),
-    onTap: onTap,
   );
 }
 
@@ -323,7 +353,7 @@ void _showQuality(BuildContext context, WidgetRef ref, VideoInfo? info) {
   final heights = (info?.dashHeights ?? const <int>[]).where((h) => h >= 144).toList().reversed;
   _choose<int>(
     context,
-    title: 'Quality for current video',
+    title: context.vv('Quality for current video'),
     selected: svc.maxHeight,
     options: [
       (1080, 'Auto (recommended)', 'Adjusts to give you the best experience for your conditions'),
@@ -340,7 +370,7 @@ void _showSpeed(BuildContext context, WidgetRef ref) {
   final c = ref.read(playerControllerProvider);
   _choose<double>(
     context,
-    title: 'Playback speed',
+    title: context.vv('Playback speed'),
     selected: c?.value.playbackSpeed ?? 1,
     options: [
       for (final s in const [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0]) (s, s == 1 ? 'Normal' : '${s}x', null),
@@ -353,7 +383,7 @@ void _showCaptions(BuildContext context, WidgetRef ref, VideoInfo info) {
   final current = ref.read(captionsProvider);
   _choose<CaptionTrack?>(
     context,
-    title: 'Captions',
+    title: context.vv('Captions'),
     selected: current,
     options: [
       (null, 'Off', null),
@@ -366,7 +396,7 @@ void _showCaptions(BuildContext context, WidgetRef ref, VideoInfo info) {
 void _showSleep(BuildContext context, WidgetRef ref) {
   _choose<Duration?>(
     context,
-    title: 'Sleep timer',
+    title: context.vv('Sleep timer'),
     selected: null,
     options: const [
       (null, 'Off', null),

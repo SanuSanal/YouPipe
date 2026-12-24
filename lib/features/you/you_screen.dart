@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import '../../ui/language.dart';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -38,7 +40,7 @@ class YouScreen extends ConsumerWidget {
       padding: const EdgeInsets.fromLTRB(12, 20, 8, 12),
       child: Row(
         children: [
-          Text(title, style: YtText.sectionTitle),
+          Text(context.vv(title), style: YtText.sectionTitle),
           const Spacer(),
           if (onViewAll != null)
             OutlinedButton(
@@ -49,7 +51,7 @@ class YouScreen extends ConsumerWidget {
                 foregroundColor: c.textPrimary,
                 visualDensity: VisualDensity.compact,
               ),
-              child: const Text('View all'),
+              child: Text(context.vv('View all')),
             ),
         ],
       ),
@@ -77,7 +79,7 @@ class YouScreen extends ConsumerWidget {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              const Text('You', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
+                              Text(context.vv('You'), style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
                               Text(
                                 'Your library lives on this device',
                                 style: TextStyle(color: c.textSecondary, fontSize: 13),
@@ -96,7 +98,10 @@ class YouScreen extends ConsumerWidget {
               child: history.isEmpty
                   ? Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 12),
-                      child: Text("Videos you watch will show up here", style: TextStyle(color: c.textSecondary)),
+                      child: Text(
+                        context.vv("Videos you watch will show up here"),
+                        style: TextStyle(color: c.textSecondary),
+                      ),
                     )
                   : SizedBox(
                       height: 160 * 9 / 16 + 70,
@@ -114,17 +119,21 @@ class YouScreen extends ConsumerWidget {
                 padding: const EdgeInsets.fromLTRB(12, 20, 8, 12),
                 child: Row(
                   children: [
-                    const Text('Playlists', style: YtText.sectionTitle),
+                    Text(context.vv('Playlists'), style: YtText.sectionTitle),
                     const Spacer(),
                     IconButton(
                       onPressed: () async {
-                        final name = await promptText(context, title: 'New playlist', hint: 'Choose a title');
+                        final name = await promptText(
+                          context,
+                          title: context.vv('New playlist'),
+                          hint: 'Choose a title',
+                        );
                         if (name != null && name.trim().isNotEmpty) {
                           await ref.read(libraryProvider).createPlaylist(name.trim());
                         }
                       },
                       icon: const Icon(Symbols.add),
-                      tooltip: 'New playlist',
+                      tooltip: context.vv('New playlist'),
                     ),
                   ],
                 ),
@@ -138,7 +147,7 @@ class YouScreen extends ConsumerWidget {
                   padding: const EdgeInsets.symmetric(horizontal: 12),
                   children: [
                     _PlaylistCard(
-                      title: 'Liked videos',
+                      title: context.vv('Liked videos'),
                       subtitle: '${liked.length} videos',
                       thumbnail: liked.firstOrNull?.thumbnailOrDefault,
                       icon: Symbols.thumb_up,
@@ -170,23 +179,23 @@ class YouScreen extends ConsumerWidget {
                 for (final e in youExtraEntries)
                   ListTile(
                     leading: Icon(e.icon, weight: 300),
-                    title: Text(e.label),
+                    title: Text(context.vv(e.label)),
                     onTap: () => e.onTap(context, ref),
                   ),
                 ListTile(
                   leading: const Icon(Symbols.subscriptions, weight: 300),
-                  title: const Text('Your subscriptions'),
+                  title: Text(context.vv('Your subscriptions')),
                   onTap: () => openChannels(context, ref),
                 ),
                 ListTile(
                   leading: const Icon(Symbols.history, weight: 300),
-                  title: const Text('History'),
+                  title: Text(context.vv('History')),
                   onTap: () => openHistory(context, ref),
                 ),
                 const Divider(),
                 ListTile(
                   leading: const Icon(Symbols.settings, weight: 300),
-                  title: const Text('Settings'),
+                  title: Text(context.vv('Settings')),
                   onTap: () => openSettings(context, ref),
                 ),
                 const SizedBox(height: 24),
@@ -274,22 +283,25 @@ class HistoryScreen extends ConsumerWidget {
     }
     return Scaffold(
       appBar: AppBar(
-        title: const Text('History'),
+        title: Text(context.vv('History')),
         leading: IconButton(onPressed: () => context.pop(), icon: const Icon(Symbols.arrow_back)),
         actions: [
           if (history.isNotEmpty)
             IconButton(
-              tooltip: 'Clear all watch history',
+              tooltip: context.vv('Clear all watch history'),
               icon: const Icon(Symbols.delete),
               onPressed: () async {
                 final ok = await showDialog<bool>(
                   context: context,
                   builder: (d) => AlertDialog(
-                    title: const Text('Clear watch history?'),
-                    content: const Text('Your watch history will be cleared from this device.'),
+                    title: Text(context.vv('Clear watch history?')),
+                    content: Text(context.vv('Your watch history will be cleared from this device.')),
                     actions: [
-                      TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('Cancel')),
-                      TextButton(onPressed: () => Navigator.pop(d, true), child: const Text('Clear watch history')),
+                      TextButton(onPressed: () => Navigator.pop(d, false), child: Text(context.vv('Cancel'))),
+                      TextButton(
+                        onPressed: () => Navigator.pop(d, true),
+                        child: Text(context.vv('Clear watch history')),
+                      ),
                     ],
                   ),
                 );
@@ -300,9 +312,9 @@ class HistoryScreen extends ConsumerWidget {
       ),
       body: MaxContentWidth(
         child: history.isEmpty
-            ? const EmptyView(
+            ? EmptyView(
                 icon: Symbols.history,
-                title: 'Keep track of what you watch',
+                title: context.vv('Keep track of what you watch'),
                 message: 'Watch history isn\'t viewable when empty.',
               )
             : ListView.builder(

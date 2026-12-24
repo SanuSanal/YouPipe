@@ -29,6 +29,7 @@ import org.schabi.newpipe.extractor.stream.Stream
 import org.schabi.newpipe.extractor.stream.StreamExtractor
 import org.schabi.newpipe.extractor.stream.StreamType
 import org.schabi.newpipe.extractor.stream.VideoStream
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -41,6 +42,7 @@ object StreamExtractorChannel {
     private const val CHANNEL = "youpipe/stream_extractor"
 
     private val executor = Executors.newFixedThreadPool(3)
+    private val durationExecutor = Executors.newFixedThreadPool(2)
     private val mainHandler = Handler(Looper.getMainLooper())
 
     @Volatile
@@ -65,6 +67,21 @@ object StreamExtractorChannel {
                     run(result) { getVideoInfo(videoId, hl, gl, maxHeight) }
                 }
 
+                "getVideoDuration" -> {
+                    val videoId = call.argument<String>("videoId")
+                    if (videoId.isNullOrBlank()) {
+                        result.error("BAD_ARGS", "videoId is required", null)
+                        return@setMethodCallHandler
+                    }
+                    run(result, durationExecutor) {
+                        ensureInit(hl, gl)
+                        val extractor = fetchExtractor(videoId)
+                        val type = extractor.streamType
+                        if (type == StreamType.LIVE_STREAM || type == StreamType.AUDIO_LIVE_STREAM) null
+                        else extractor.length.takeIf { it > 0 }
+                    }
+                }
+
                 else -> result.notImplemented()
             }
         }
@@ -72,9 +89,10 @@ object StreamExtractorChannel {
 
     private fun run(
         result: MethodChannel.Result,
+        worker: Executor = executor,
         work: () -> Any?,
     ) {
-        executor.execute {
+        worker.execute {
             try {
                 val data = work()
                 mainHandler.post { result.success(data) }

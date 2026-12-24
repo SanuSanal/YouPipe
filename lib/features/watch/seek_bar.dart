@@ -1,9 +1,11 @@
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:video_player/video_player.dart';
 
 import '../../data/video_info.dart';
+import '../../innertube/models.dart';
 import '../../providers.dart';
 import '../../ui/theme/yt_theme.dart';
 import '../../util/format.dart';
@@ -32,7 +34,7 @@ class _SeekBarState extends ConsumerState<SeekBar> {
   @override
   Widget build(BuildContext context) {
     final info = ref.watch(currentInfoProvider);
-    final chapters = info?.chapters ?? const <Chapter>[];
+    final chapters = ref.watch(currentChaptersProvider);
     final segments = info == null
         ? const <(Duration, Duration, Color)>[]
         : seekBarSegments?.call(ref, info.videoId) ?? const [];
@@ -91,6 +93,10 @@ class _SeekBarState extends ConsumerState<SeekBar> {
                 },
                 onHorizontalDragUpdate: (d) => setState(() => _drag = frac(d.localPosition.dx)),
                 onHorizontalDragEnd: (_) => end(),
+                onHorizontalDragCancel: () {
+                  setState(() => _drag = null);
+                  widget.onDragging?.call(false);
+                },
                 onTapUp: (d) {
                   widget.controller.seekTo(Duration(milliseconds: (frac(d.localPosition.dx) * total).round()));
                 },
@@ -108,6 +114,7 @@ class _SeekBarState extends ConsumerState<SeekBar> {
                         child: _Preview(
                           info: info,
                           at: Duration(milliseconds: (_drag! * total).round()),
+                          chapters: chapters,
                         ),
                       ),
                   ],
@@ -125,17 +132,15 @@ class _SeekBarState extends ConsumerState<SeekBar> {
 List<(Duration, Duration, Color)> Function(WidgetRef ref, String videoId)? seekBarSegments;
 
 class _Preview extends StatelessWidget {
-  const _Preview({required this.info, required this.at});
+  const _Preview({required this.info, required this.at, required this.chapters});
 
   final VideoInfo? info;
   final Duration at;
+  final List<Chapter> chapters;
 
   @override
   Widget build(BuildContext context) {
-    final chapter = info?.chapters.lastWhere(
-      (c) => c.start <= at,
-      orElse: () => const Chapter('', Duration.zero, null),
-    );
+    final chapter = chapterAt(chapters, at);
     final boards = info?.storyboards ?? const <Storyboard>[];
     final board = boards.isEmpty ? null : boards.last;
     return Column(
@@ -274,5 +279,10 @@ class _BarPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_BarPainter old) =>
-      old.played != played || old.buffered != buffered || old.dragging != dragging || old.thumb != thumb;
+      old.played != played ||
+      old.buffered != buffered ||
+      old.dragging != dragging ||
+      old.thumb != thumb ||
+      !listEquals(old.chapterStarts, chapterStarts) ||
+      !listEquals(old.segments, segments);
 }

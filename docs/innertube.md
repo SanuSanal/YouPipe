@@ -2,7 +2,12 @@
 
 Request format and endpoints are listed in [apis.md](apis.md). This page covers the response shapes and how `lib/innertube/parsers.dart` reads them.
 
+The watch page parses chapters together with related videos from `next`. Creator markers take precedence over
+automatic markers. Both the player bar and the corresponding chapters panel can supply timestamps and thumbnails.
+
 ## Renderer families
+
+Notifications identify Shorts through a reel endpoint or a `/shorts/` destination on the notification action.
 
 youtube.com is midway through replacing `*Renderer` items with `*ViewModel` items, and one response can mix both. As of 2026-10-03:
 
@@ -32,6 +37,8 @@ youtube.com is midway through replacing `*Renderer` items with `*ViewModel` item
   - `commentEntityPayload` holds `properties` (`commentId`, `content.content`, `publishedTime`), `author` (`displayName`, **`avatarThumbnailUrl`**, `channelId`, `isVerified`, `isCreator`) and `toolbar` (`likeCountNotliked`, `replyCount`).
   - `engagementToolbarStateEntityPayload` has `heartState`. `pinnedText` is on the view model.
 - **Replies:** the thread's `replies.commentRepliesRenderer` continuation token, through the same parser.
+- **Writing:** the header's `createRenderer` provides the posting parameters, and the comment toolbar's `replyCommand` provides the reply parameters. Send only when YouTube supplies the corresponding action for the active channel.
+- **Comment actions:** the author entity's `isCurrentUser` identifies the active channel’s comments. The toolbar's `menuCommand` carries editing, removal and reporting actions. The reporting panel uses the `PAabuse_report` tag.
 - **Why not NewPipe:** this was planned to come from NewPipe, but NewPipeExtractor v0.26.5 reads `commentEntityPayload.avatar`, which YouTube no longer fills, so every avatar was missing.
 
 ## Playlists, channels, search filters
@@ -43,6 +50,9 @@ youtube.com is midway through replacing `*Renderer` items with `*ViewModel` item
 - **Channel:**
   - Home tab shelves are `shelfRenderer`/`reelShelfRenderer` (as `ShelfEntry`), and the featured video is `channelVideoPlayerRenderer`.
   - Videos/Shorts/Live tabs carry `chipViewModel` sort chips whose `tapCommand` continuation re-sorts the list.
+  - The header avatar is live when `decoratedAvatarViewModel.liveData` supplies a live badge. Video thumbnails use the
+    live badge style YouTube sends, including localized badges such as “En directo”. Scheduled streams and replays
+    keep their ordinary thumbnails.
 - **Search:**
   - Shelves are `gridShelfViewModel` (Shorts) and `shelfRenderer` ("Latest from …", "People also watched").
   - **Ads** (`adSlotRenderer` and friends) are in `_skip` and never parsed.

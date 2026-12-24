@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
+import '../../ui/language.dart';
+
 import '../../innertube/models.dart';
 import '../../providers.dart';
 import '../../ui/navigation.dart';
@@ -83,10 +85,10 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                         context: context,
                         builder: (d) => AlertDialog(
                           title: Text(text),
-                          content: const Text('Remove from search history?'),
+                          content: Text(context.vv('Remove from search history?')),
                           actions: [
-                            TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('Cancel')),
-                            TextButton(onPressed: () => Navigator.pop(d, true), child: const Text('Remove')),
+                            TextButton(onPressed: () => Navigator.pop(d, false), child: Text(context.vv('Cancel'))),
+                            TextButton(onPressed: () => Navigator.pop(d, true), child: Text(context.vv('Remove'))),
                           ],
                         ),
                       );
@@ -135,7 +137,11 @@ class SearchField extends StatelessWidget {
         onSubmitted: onSubmitted,
         textInputAction: TextInputAction.search,
         style: const TextStyle(fontSize: 16),
-        decoration: const InputDecoration(hintText: 'Search YouPipe', isCollapsed: true, border: InputBorder.none),
+        decoration: InputDecoration(
+          hintText: context.vv('Search YouPipe'),
+          isCollapsed: true,
+          border: InputBorder.none,
+        ),
       ),
     );
   }
@@ -159,7 +165,7 @@ class SearchField extends StatelessWidget {
               child: Align(
                 alignment: Alignment.centerLeft,
                 child: Text(
-                  text.isEmpty ? 'Search YouPipe' : text,
+                  text.isEmpty ? context.vv('Search YouPipe') : text,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(fontSize: 16, color: text.isEmpty ? context.yt.textSecondary : null),
@@ -218,11 +224,11 @@ class ResultsScreen extends ConsumerWidget {
                   child: ErrorView(error: results.error!, onRetry: () => ref.invalidate(searchResultsProvider(key))),
                 )
               else if (entries.isEmpty)
-                const SliverFillRemaining(
+                SliverFillRemaining(
                   hasScrollBody: false,
                   child: EmptyView(
                     icon: Symbols.search_off,
-                    title: 'No results found',
+                    title: context.vv('No results found'),
                     message: 'Try different keywords',
                   ),
                 )
@@ -260,7 +266,7 @@ class ResultsScreen extends ConsumerWidget {
           controller: scroll,
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
           children: [
-            const Text('Search filters', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+            Text(context.vv('Search filters'), style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
             const SizedBox(height: 8),
             for (final g in groups) ...[
               Padding(

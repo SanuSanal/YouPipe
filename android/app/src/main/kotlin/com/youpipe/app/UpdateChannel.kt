@@ -11,13 +11,14 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.util.concurrent.Executors
 
 /**
- * Platform side of the in-app updater (lib/data/updater.dart): app version and ABIs, installing a
+ * Platform side of the in-app updater (lib/features/update/updater.dart): app version and ABIs, installing a
  * downloaded APK through a PackageInstaller session, and opening links.
  *
  * The session hands Android's own "Update this app?" screen to the user; if installs from this app
@@ -61,12 +62,38 @@ class UpdateChannel(
         path: String,
         result: MethodChannel.Result,
     ) {
-        val installer = activity.packageManager.packageInstaller
+        val manager = activity.packageManager
+        val file = File(path)
+        val apk = manager.getPackageArchiveInfo(file.path, 0)
+        if (!file.isFile || apk?.packageName != activity.packageName) {
+            result.error("INVALID_APK", "The APK is not an update for this app", null)
+            return
+        }
+        val apkCode = if (Build.VERSION.SDK_INT >= 28) apk.longVersionCode else @Suppress("DEPRECATION") apk.versionCode.toLong()
+        val installedCode = appInfo()["versionCode"] as Long
+        if (apkCode <= installedCode) {
+            result.error("DOWNGRADE", "The APK build number is not newer", null)
+            return
+        }
+        if (Build.VERSION.SDK_INT >= 26 && !manager.canRequestPackageInstalls()) {
+            try {
+                activity.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:${activity.packageName}")))
+                result.error("INSTALL_PERMISSION", "Allow installation from this app and retry", null)
+            } catch (e: Exception) {
+                result.error("INSTALL_FAILED", e.message, null)
+            }
+            return
+        }
+        val installer = manager.packageInstaller
         val sessionId: Int
         try {
             val params =
                 PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
                     setAppPackageName(activity.packageName)
+                    if (Build.VERSION.SDK_INT >= 31) {
+                        setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
+                    }
                 }
             sessionId = installer.createSession(params)
         } catch (e: Throwable) {
@@ -79,7 +106,6 @@ class UpdateChannel(
         executor.execute {
             try {
                 installer.openSession(sessionId).use { session ->
-                    val file = File(path)
                     session.openWrite("base.apk", 0, file.length()).use { out ->
                         file.inputStream().use { it.copyTo(out) }
                         session.fsync(out)

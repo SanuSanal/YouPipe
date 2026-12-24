@@ -9,6 +9,7 @@ import android.content.res.Configuration
 import android.content.pm.PackageManager
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.view.OrientationEventListener
 import android.view.WindowManager
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
@@ -20,6 +21,25 @@ import io.flutter.plugin.common.MethodChannel
  */
 object SystemChannel {
     private var wifiLock: WifiManager.WifiLock? = null
+    private var fullscreenOrientation: OrientationEventListener? = null
+
+    fun stopLandscape() {
+        fullscreenOrientation?.disable()
+        fullscreenOrientation = null
+    }
+
+    private fun startLandscape(activity: Activity) {
+        stopLandscape()
+        activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        fullscreenOrientation = object : OrientationEventListener(activity) {
+            override fun onOrientationChanged(orientation: Int) {
+                if (orientation !in 65..115 && orientation !in 245..295) return
+                // Once the device is physically sideways, allow the sensor to return it to portrait.
+                stopLandscape()
+                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR
+            }
+        }.also { it.enable() }
+    }
 
     /**
      * While a video plays: the screen stays on (only matters while the app is visible) and Wi-Fi stays out of power
@@ -91,7 +111,12 @@ object SystemChannel {
                 // Fullscreen: either landscape side, following the sensor even with rotation lock on (like YouTube).
                 // Flutter's landscapeLeft + landscapeRight maps to USER_LANDSCAPE, which honours the lock.
                 "landscape" -> {
-                    activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    startLandscape(activity)
+                    result.success(null)
+                }
+
+                "stopLandscape" -> {
+                    stopLandscape()
                     result.success(null)
                 }
 

@@ -5,8 +5,27 @@ import 'package:youpipe/data/home_feed.dart';
 import 'package:youpipe/data/library_repository.dart';
 import 'package:youpipe/data/subscriptions_feed.dart';
 import 'package:youpipe/innertube/models.dart';
+import 'package:youpipe/ui/widgets/video_tiles.dart';
 
 void main() {
+  test('feed view counts retain the number and other metadata in either language', () {
+    const spanish = VideoItem(
+      id: 'es',
+      title: 'Video',
+      channelName: 'Canal',
+      viewsText: '19,2 K visualizaciones',
+      publishedText: 'hace 2 días',
+    );
+    const english = VideoItem(id: 'en', title: 'Video', viewsText: '2.4M views');
+    const zero = VideoItem(id: 'zero', title: 'Video', viewsText: 'No views');
+    const live = VideoItem(id: 'live', title: 'Live', viewsText: '1.2K watching');
+    expect(videoMeta(spanish, compactViews: true), 'Canal · 19,2 K · hace 2 días');
+    expect(videoMeta(english, compactViews: true), '2.4M');
+    expect(videoMeta(english), '2.4M views');
+    expect(videoMeta(zero, compactViews: true), '0');
+    expect(videoMeta(live, compactViews: true), '1.2K watching');
+  });
+
   HistoryEntry watched(String id, String channel) =>
       HistoryEntry(VideoItem(id: id, title: 't', channelName: channel), DateTime(2026), Duration.zero, Duration.zero);
   FeedVideo upload(String id, String channel) =>

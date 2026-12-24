@@ -1,5 +1,14 @@
 # APIs used by the app
 
+
+### Experimental TV companion
+
+The optional Wi-Fi search uses the Android channel `youpipe/dial_discovery` to check the active network. It sends an SSDP DIAL discovery datagram and reads the description and YouTube application status over HTTP from the responding private IPv4 address. It follows no redirects and makes no launch requests. Only running DIAL apps that expose a screen identifier can be linked without a code.
+
+The Android TV code is submitted to `POST https://www.youtube.com/api/lounge/pairing/get_screen`. On reconnect the client exchanges the previously linked screen identifier for a temporary token via `POST /api/lounge/pairing/get_lounge_token_batch`. The companion uses `GET /api/lounge/bc/bind` for media events and `POST /api/lounge/bc/bind` to establish the session and send playback controls. Its HTTP client is separate from the account client and does not send Google cookies. Redirects are disabled for these requests. A separate public `GET https://www.youtube.com/oembed` provides the title and channel for the current video when available.
+
+The native account switcher uses InnerTube `account/accounts_list` with the saved session. Selecting a channel follows YouTube's `/signin` channel-switch navigation in the existing WebView cookie jar without displaying that WebView. The app verifies the selected account through `account/account_menu` or the active item from a fresh account list.
+
 Every network API and native channel YouPipe talks to. Nothing here is secret, and the app has no API keys. **Never add real cookies, tokens or signed-in responses to this page.**
 
 | Service | Host | Used for | Code |
@@ -37,13 +46,20 @@ Every network API and native channel YouPipe talks to. Nothing here is secret, a
 | `search(q, params:)` / `searchContinuation` | `search` | `query`, `params` / `continuation` | Filter groups come back in the response (`searchFilterGroupRenderer`) |
 | `suggestions(input)` | GET `suggestqueries.google.com/complete/search?client=firefox&ds=yt` | | Plain JSON `[input, [suggestions…]]` |
 | `related(videoId)` / `nextContinuation` | `next` | `videoId` / `continuation` | `secondaryResults` |
+| `watchPage(videoId)` | `next` | `videoId` | Related videos plus the chapter markers from the player bar or chapters panel in the same response |
 | `comments(videoId)` / `commentsContinuation` | `next` | `videoId`, then the `comment-item-section` token; replies and sort use their own tokens | Entities in `frameworkUpdates` |
+| `postComment` | `comment/create_comment` or `comment/create_comment_reply` | Active channel session, `commentText` and the matching `createCommentParams` or `createReplyParams` from the comments response | Write status and, when included, the new comment entity. Write responses are excluded from diagnostic dumps. |
+| `editComment` / `deleteComment` | `comment/update_comment` / `comment/perform_comment_action` | Active channel session and the action parameters from its own comment menu. When missing, use the WEB parameters built from the comment and video IDs. | Confirmed status, updated entity or matching removal action. Write responses are excluded from diagnostic dumps. |
 | `channel(id, params:)` | `browse` | `browseId: UC…`, tab `params` | Sort chips' tokens re-sort via `browseContinuation` |
+| Channel subscription and bell | `subscription/subscribe`, `subscription/unsubscribe`, `notification/modify_channel_preference` | Signed-in channel session and the action parameters supplied in the channel header | Confirmed by a fresh authenticated channel browse; writes and signed-in channel headers are excluded from diagnostic dumps |
 | `playlist(id)` | `browse` | `browseId: VL<id>` | Continuation via `continuationItemViewModel` |
 | `browseContinuation` | `browse` | `continuation` | Items under `onResponseReceivedActions` |
 | `shorts([token])` | `reel/reel_watch_sequence` | `sequenceParams` (`CA8%3D` fresh) | 1 entry, then 12 per page |
 | `accountInfo()` | `account/account_menu` | none | Signed in |
 | `accountFeed(id)` | `browse` | `FEhistory`, `FEplaylist_aggregation` | Signed in |
+| `accountFeed('FEsubscriptions')` | `browse` `FEsubscriptions`, then browse continuations | Recent uploads and Shorts in the active channel’s Subscriptions tab | Signed in |
+| `resolveChannelHandle(handle)` | `navigation/resolve_url` | Resolves an account’s public @handle to its channel ID | Public channel |
+| `channelVideoDurations(channelId)` | `browse` with the channel’s Videos tab params | Duration badges matched to RSS uploads by video ID | Public channel |
 | `subscribedChannels()` | `browse` `FEchannels`, then `guide` when it's empty | The account's subscriptions: a shelf of `channelRenderer`s; with none, the page holds only its sort menu, and the sidebar (`guideSubscriptionsSectionRenderer`) confirms | Signed in |
 | `like(id, liked:)` | `like/like`, `like/removelike` | `target: {videoId}` | Signed in |
 | `subscribe(id, subscribe:)` | `subscription/subscribe`, `/unsubscribe` | `channelIds` | Signed in |
@@ -68,6 +84,7 @@ Videos `EgIQAQ%3D%3D` · Shorts `EgIQCQ%3D%3D` · Channels `EgIQAg%3D%3D` · Pla
 | Channel | Methods | Kotlin |
 |---|---|---|
 | `youpipe/playback_proxy` | `url({url, mimeType, contentLength?})` → a `http://127.0.0.1:<port>/s/<token>` URL that serves the googlevideo stream in 1 MB ranges (streaming.md) | `PlaybackProxy.kt` |
+| `youpipe/stream_extractor` | `getVideoDuration({videoId, hl, gl})` returns seconds for a recorded video when available. | `StreamExtractorChannel.kt` |
 | `youpipe/stream_extractor` | `getVideoInfo({videoId, hl, gl, maxHeight})` → video info map (streaming.md). Errors: `AGE_RESTRICTED`, `GEO_RESTRICTED`, `UNAVAILABLE`, `RECAPTCHA`, `BOT_CHECK` ("Sign in to confirm that you're not a bot" over both IPv4 and IPv6; the native side already retried over the other address family, streaming.md), `NO_STREAMS`, `EXTRACTION_FAILED` | `StreamExtractorChannel.kt` |
 | `youpipe/downloader` | `enqueue({videoId, title, dir, height, hl, gl})`, `cancel({videoId})`, `status()` → `[{videoId, state, downloaded, total, path, size, height, error}]`, `prune()` | `DownloadChannel.kt`, `DownloadWorker.kt` |
 | `youpipe/cookies` | `get({url})` → cookie string; `clear()` | `CookieChannel.kt` |
@@ -75,3 +92,9 @@ Videos `EgIQAQ%3D%3D` · Shorts `EgIQCQ%3D%3D` · Channels `EgIQAg%3D%3D` · Pla
 | `youpipe/updater` | `appInfo()`, `install({path})`, `openUrl({url})` | `UpdateChannel.kt` |
 | `youpipe/pip` | `arm({enabled, playing, hasPrevious, width, height})`, `enter()`; from Kotlin: `changed(bool)`, `closed()` (the PiP window was closed, not expanded), `action(previous \| toggle \| next)` (a PiP window button, docs/playback.md) | `MainActivity.kt` |
 | `youpipe/system` | `requestNotifications()`; `device()` → `{tv, pip}` (television UI mode or leanback; the PiP feature), read once at startup (docs/ui.md); `playing({playing})`: keep the screen on and hold a Wi-Fi lock while a video plays (needs `ACCESS_WIFI_STATE`; docs/playback.md); `landscape()`: sensor landscape for fullscreen, either side even with rotation lock on (docs/ui.md) | `SystemChannel.kt` |
+
+## Subscription alerts
+
+The optional Android worker runs the same signed-in notification inbox check as the foreground app.
+`youpipe/subscription-worker` exchanges the active profile configuration, individual notification payloads,
+and the completion status between the headless Dart engine and WorkManager.

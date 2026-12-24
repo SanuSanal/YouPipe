@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
+import '../language.dart';
+
 import '../layout.dart';
 import '../theme/yt_theme.dart';
 
@@ -30,16 +32,23 @@ class YtImage extends StatelessWidget {
     final placeholder = ColoredBox(color: context.yt.skeleton);
     final dpr = MediaQuery.devicePixelRatioOf(context);
     final u = url;
+    Widget networkImage(String url, double? logicalWidth) {
+      final pixelWidth = logicalWidth != null && logicalWidth.isFinite ? (logicalWidth * dpr).ceil() : 0;
+      return CachedNetworkImage(
+        imageUrl: url,
+        fit: fit,
+        memCacheWidth: pixelWidth > 0 ? pixelWidth : null,
+        fadeInDuration: const Duration(milliseconds: 120),
+        placeholder: (_, _) => placeholder,
+        errorWidget: (_, _, _) => placeholder,
+      );
+    }
+
     Widget image = u == null
         ? placeholder
-        : CachedNetworkImage(
-            imageUrl: u,
-            fit: fit,
-            memCacheWidth: width == null ? null : (width! * dpr).round(),
-            fadeInDuration: const Duration(milliseconds: 120),
-            placeholder: (_, _) => placeholder,
-            errorWidget: (_, _, _) => placeholder,
-          );
+        : width != null
+        ? networkImage(u, width)
+        : LayoutBuilder(builder: (_, constraints) => networkImage(u, constraints.maxWidth));
     if (circle) {
       image = ClipOval(child: image);
     } else if (radius > 0) {
@@ -50,16 +59,53 @@ class YtImage extends StatelessWidget {
 }
 
 class Avatar extends StatelessWidget {
-  const Avatar(this.url, {super.key, this.size = YtSizes.feedAvatar, this.name});
+  const Avatar(this.url, {super.key, this.size = YtSizes.feedAvatar, this.name, this.isLive = false});
 
   final String? url;
   final double size;
+  final bool isLive;
 
   /// Shows the initial when there's no picture.
   final String? name;
 
   @override
   Widget build(BuildContext context) {
+    final picture = _picture(context);
+    if (!isLive) return picture;
+    final showLabel = size >= 52;
+    return Semantics(
+      label: context.vv('Live'),
+      child: Stack(
+        alignment: Alignment.bottomCenter,
+        children: [
+          Container(
+            width: size,
+            height: size,
+            padding: const EdgeInsets.all(3),
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              border: Border.all(color: YtColors.liveRed, width: 2),
+            ),
+            child: ClipOval(child: picture),
+          ),
+          DecoratedBox(
+            decoration: BoxDecoration(color: YtColors.liveRed, borderRadius: BorderRadius.circular(3)),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+              child: showLabel
+                  ? Text(
+                      context.vv('Live').toUpperCase(),
+                      style: const TextStyle(color: Colors.white, fontSize: 8, fontWeight: FontWeight.w700),
+                    )
+                  : const Icon(Symbols.sensors, color: Colors.white, size: 10),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _picture(BuildContext context) {
     if (url == null) {
       return CircleAvatar(
         radius: size / 2,
@@ -74,7 +120,7 @@ class Avatar extends StatelessWidget {
   }
 }
 
-/// The YouPipe wordmark for the top bar: the mark plus "YouPipe".
+/// The Premium wordmark for the top bar.
 class Wordmark extends StatelessWidget {
   const Wordmark({super.key, this.height = 22});
 
@@ -356,7 +402,7 @@ class ErrorView extends StatelessWidget {
                   side: BorderSide(color: context.yt.divider),
                   foregroundColor: context.yt.link,
                 ),
-                child: const Text('Retry'),
+                child: Text(context.vv('Retry')),
               ),
             ],
           ],

@@ -28,6 +28,8 @@
 
 ## Subscriptions feed (`lib/data/subscriptions_feed.dart`)
 
+The signed-in Subscriptions tab reads uploads and its channel list directly from YouTube for the active channel. If the account feed has no videos, it reads the public RSS feeds of those same channels without saving them to the local library. The account feed is prepared in memory after sign-in restoration, and RSS results appear as batches arrive. Each RSS batch is matched by video ID to the duration badges from the same channel’s Videos tab before rendering. The signed-out feed prepares durations for its first visible batch from the same source. The local feed below supplies the signed-out view and the local Home mix.
+
 - `refresh()` fetches each subscription's RSS, six channels at a time. It runs at most every 30 min unless forced (pull-to-refresh, subscribing).
 - `watch()` joins `FeedVideos` with `Subscriptions` (for avatars), newest first.
 
@@ -55,21 +57,18 @@ Signed-out YouTube has no Home, so it's built on the device. **Sources:**
 - Shorts already in the watch history go last, used only to fill the shelf. The merged list is shuffled and cut to 12.
 - It fails only when every search fails.
 
-**Launch cache (`HomeController`, `homeShortsProvider`):** the mix takes 1.3–1.7 s of network time, so the last first page of the "All" chip and its Shorts shelf are kept in preferences (`homeCache`, `homeShortsCache`: `{at, items}` of `VideoItem.toJson`, used for 12 hours).
-- Once per launch, Home shows the cached page in the first frame while the fresh mix loads.
-- The fresh page replaces it only if the user hasn't touched Home yet (`HomeController.touched`), so a tap never lands on a video that just changed. Otherwise the cached page stays, and "load more" continues from the fresh mix without repeats.
-- The cached Shorts shelf stays for the session; the fresh one is saved for the next launch. That way the feed below the shelf never jumps.
+**Home on launch:** Home and its Shorts shelf wait for the saved sign-in session, then request fresh recommendations. The feed is kept in memory while the app runs and is never saved for the next launch.
 
 ## Settings (SharedPreferences keys)
 
 | Key | Meaning |
 |---|---|
 | `themeMode` | system / dark / light |
-| `hl`, `gl` | Language and region for InnerTube and NewPipe |
+| `appLanguage` | Follow device (default), English or Spanish. Applies to app controls and the content request language. Unsupported device languages fall back to English. |
+| `gl` | Region for InnerTube and NewPipe |
 | `quality` | auto (≤1080p) / higher (≤2160p) / dataSaver (≤480p) |
 | `autoplay`, `resume`, `pip` | Playback |
 | `saveHistory`, `saveSearchHistory` | false = paused |
-| `homeCache`, `homeShortsCache` | The Home launch cache (above) |
 | `captionLang` | The last caption language (CC remembers it) |
 | `sb_enabled`, `sb_<category>` | SponsorBlock master switch (off by default) and per-category skip/show/off |
 | `autoUpdateCheck`, `skippedUpdateVersion` | Updater |
