@@ -168,6 +168,12 @@ If YouTube changes break browsing, re-record fixtures and refresh the client ver
 
 ---
 
+## 📄 License
+
+YouPipe is licensed under the [GNU General Public License v3.0](LICENSE). You can use, change and share the code. If you distribute an app built on it, that app must also be GPL-compatible, with its source available.
+
+---
+
 ## ⚖️ Disclaimer
 
 1. YouPipe is an unofficial app. It is not affiliated with, endorsed by or connected to YouTube, Google LLC or any of their subsidiaries.

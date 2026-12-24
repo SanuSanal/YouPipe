@@ -24,7 +24,7 @@ Roughly **40% of the code carries over** as-is or lightly adapted: native channe
 | D3 | Comments source | **Changed in Phase 2: parsed in Dart** from the `next` endpoint's comment entities. The original recommendation was NewPipeExtractor `CommentsInfo`, but v0.26.5 misses avatars after a YouTube change, and Dart also gets YouTube's Top/Newest sort (docs/innertube.md) | Avatars and sort; the entity format is documented and fixture-tested |
 | D4 | Library without sign-in | **Local-first, like the music app.** Local subscriptions (feed from channel RSS), watch history, Watch later and playlists. A Google account is optional and adds the real Home/Subscriptions feeds. **Phase 0 finding:** signed-out Home is *empty* (YouTube only shows "Your YouTube history is off", and Trending is gone). So signed-out Home is built locally from related videos of recent history, local subscription uploads and topic chips (docs/phase0.md) | No-account use is the main reason people use NewPipe-style apps |
 | D5 | Identity | App name **"YouPipe"**, applicationId **`com.youpipe.app`**, dark + light themes (YouTube supports both) | `com.youpipe.music` is taken by the sibling app; both can be installed side by side |
-| D6 | License | **GPL-3.0** (applies to both apps) | NewPipeExtractor is GPL-3.0, and the APK links it. YouPipe Music has no LICENSE file yet, so add one there too |
+| D6 | License | **GPL-3.0** (applies to both apps) | NewPipeExtractor is GPL-3.0, and the APK links it. Both repos have a `LICENSE` file |
 
 ## Branding
 
