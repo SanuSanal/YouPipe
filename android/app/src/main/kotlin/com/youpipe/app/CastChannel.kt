@@ -122,7 +122,7 @@ object CastChannel {
                 }
 
                 "findTvApps" ->
-                    runCatching { TvAppFinder(activity).find { result.success(it) } }
+                    runCatching { TvAppFinder(activity).find(call.argument<String>("host")) { result.success(it) } }
                         .onFailure { result.error("NSD", it.toString(), null) }
 
                 "relayStart" -> {

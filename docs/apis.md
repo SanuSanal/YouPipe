@@ -16,6 +16,7 @@ Every network API and native channel YouPipe talks to. Nothing here is secret, a
 | Image CDNs | `i.ytimg.com`, `yt3.ggpht.com` | Thumbnails and avatars (not IP-bound) | — |
 | Google Cast SDK, DLNA | Local network | Casting | `CastChannel.kt`, `lib/player/dlna.dart` |
 | Samsung TV, port 8001 | Local network | Opening and controlling the YouPipe TV app (cast.md) | `lib/player/tv_app.dart` |
+| Fire TV, its DIAL server (SSDP) | Local network | Opening the YouPipe TV app (cast.md) | `lib/player/dial.dart` |
 | Android TV, the port it announces (mDNS `_youpipe-tv._tcp`) | Local network | Controlling the YouPipe TV app while it's open (cast.md) | `lib/player/tv_app.dart`, `TvAppFinder.kt` |
 
 ## YouTube InnerTube (WEB client)
@@ -74,7 +75,7 @@ Videos `EgIQAQ%3D%3D` · Shorts `EgIQCQ%3D%3D` · Channels `EgIQAg%3D%3D` · Pla
 | `youpipe/stream_extractor` | `getVideoInfo({videoId, hl, gl, maxHeight})` → video info map (streaming.md). Errors: `AGE_RESTRICTED`, `GEO_RESTRICTED`, `UNAVAILABLE`, `RECAPTCHA`, `BOT_CHECK` ("Sign in to confirm that you're not a bot" over both IPv4 and IPv6; the native side already retried over the other address family, streaming.md), `NO_STREAMS`, `EXTRACTION_FAILED` | `StreamExtractorChannel.kt` |
 | `youpipe/downloader` | `enqueue({videoId, title, dir, height, hl, gl})`, `cancel({videoId})`, `status()` → `[{videoId, state, downloaded, total, path, size, height, error}]`, `prune()` | `DownloadChannel.kt`, `DownloadWorker.kt` |
 | `youpipe/cookies` | `get({url})` → cookie string; `clear()` | `CookieChannel.kt` |
-| `youpipe/cast` (+ `youpipe/cast/events`) | `selectRoute`, `load`, `play`, `pause`, `seek`, `setVolume`, `disconnect`, `relayStart`, `relayUrl`, `relayStop`, `findTvApps` → the TV apps announced on the Wi-Fi (3 s) | `CastChannel.kt`, `CastProxy.kt`, `TvAppFinder.kt` |
+| `youpipe/cast` (+ `youpipe/cast/events`) | `selectRoute`, `load`, `play`, `pause`, `seek`, `setVolume`, `disconnect`, `relayStart`, `relayUrl`, `relayStop`, `findTvApps {host}` → the TV apps announced on the Wi-Fi (3 s, or until `host` is found) | `CastChannel.kt`, `CastProxy.kt`, `TvAppFinder.kt` |
 | `youpipe/updater` | `appInfo()`, `install({path})`, `openUrl({url})` | `UpdateChannel.kt` |
 | `youpipe/pip` | `arm({enabled, playing, hasPrevious, width, height})`, `enter()`; from Kotlin: `changed(bool)`, `closed()` (the PiP window was closed, not expanded), `action(previous \| toggle \| next)` (a PiP window button, docs/playback.md) | `MainActivity.kt` |
 | `youpipe/system` | `requestNotifications()`; `device()` → `{tv, pip}` (television UI mode or leanback; the PiP feature), read once at startup (docs/ui.md); `playing({playing})`: keep the screen on and hold a Wi-Fi lock while a video plays (needs `ACCESS_WIFI_STATE`; docs/playback.md); `landscape()`: sensor landscape for fullscreen, either side even with rotation lock on (docs/ui.md) | `SystemChannel.kt` |

@@ -12,8 +12,8 @@ import 'cast.dart';
 /// docs/link.md).
 ///
 /// - A Samsung TV serves both APIs used here on port 8001: opening an app, and message channels between devices.
-/// - On Android TV the app itself serves the channel, on a port it announces while it's on screen ([TvApp.find]). It
-///   can't be opened from here.
+/// - On Android TV the app itself serves the channel, on a port it announces while it's on screen ([TvApp.find]). Only
+///   a Fire TV can open it for us ([DialTv]).
 const _port = 8001;
 const _appId = 'YouPipeTV1.YouPipe';
 const _channel = 'com.youpipe.tv.link';
@@ -30,10 +30,11 @@ typedef TvAppAddress = ({String name, String host, int port});
 abstract final class TvApp {
   static Uri _app(String host) => Uri.http('$host:$_port', '/api/v2/applications/$_appId');
 
-  /// The YouPipe TV apps open on Android TVs on this Wi-Fi. Takes about 3 s; never throws.
-  static Future<List<TvAppAddress>> find() async {
+  /// The YouPipe TV apps open on Android TVs on this Wi-Fi. Takes about 3 s, or less when the one at [host]
+  /// is found; never throws.
+  static Future<List<TvAppAddress>> find({String? host}) async {
     try {
-      final found = await CastRelay.channel.invokeListMethod<Map<Object?, Object?>>('findTvApps');
+      final found = await CastRelay.channel.invokeListMethod<Map<Object?, Object?>>('findTvApps', {'host': host});
       return [
         for (final f in found ?? const <Map<Object?, Object?>>[])
           (name: f['name'] as String, host: f['host'] as String, port: f['port'] as int),

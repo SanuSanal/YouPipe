@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import 'dial.dart';
 import 'dlna.dart';
 import 'tv_app.dart';
 
@@ -170,6 +171,7 @@ class CastDevice {
     this.dlna,
     this.tvApp = false,
     this.tvPort,
+    this.tvLaunch,
   });
 
   final String id;
@@ -185,6 +187,9 @@ class CastDevice {
 
   /// The port of the TV app on an Android TV; null on a Samsung TV, where it's always the same.
   final int? tvPort;
+
+  /// Where a Fire TV opens the TV app ([DialTv]).
+  final Uri? tvLaunch;
 
   /// Set for DLNA devices.
   final DlnaRenderer? dlna;
@@ -300,6 +305,9 @@ class CastController with WidgetsBindingObserver implements RemotePlayback {
 
   /// Android TVs with the YouPipe TV app open.
   List<TvAppAddress> _tvApps = const [];
+
+  /// Fire TVs with the YouPipe TV app installed.
+  List<DialTv> _dialTvs = const [];
   bool _searching = false;
 
   final _status = ValueNotifier(const CastStatus());
@@ -327,6 +335,7 @@ class CastController with WidgetsBindingObserver implements RemotePlayback {
     if (_searching) return;
     _searching = true;
     final apps = TvApp.find();
+    final dial = DialTv.discover();
     try {
       final found = await DlnaRenderer.discover();
       CastDevice device(DlnaRenderer r, {bool tvApp = false}) =>
@@ -343,6 +352,7 @@ class CastController with WidgetsBindingObserver implements RemotePlayback {
       debugPrint('YouPipe: DLNA discovery failed: $e');
     } finally {
       _tvApps = await apps;
+      _dialTvs = await dial;
       _update();
       _searching = false;
     }
@@ -375,22 +385,37 @@ class CastController with WidgetsBindingObserver implements RemotePlayback {
   /// False when [device] has no YouPipe TV app, or it can't be reached.
   Future<bool> _connectTvApp(CastDevice device, int attempt) async {
     final host = device.host;
-    final port = device.tvPort;
     if (host == null) return false;
-    if (port == null) {
-      if (!await TvApp.available(host) || attempt != _attempt) return false;
-      try {
-        await TvApp.open(host);
-      } catch (e) {
-        debugPrint('YouPipe: opening the TV app failed: $e');
+    // Open on an Android TV, unless it was closed since it was found.
+    if (device.tvPort case final port?) {
+      if (await _joinTvApp(device, host, port, const Duration(seconds: 6), attempt)) return true;
+    }
+    try {
+      if (device.tvLaunch case final launch?) {
+        if (attempt != _attempt) return false;
+        await DialTv.open(launch);
+        // A cold start takes a Fire TV a while; the app announces its port once it's on screen.
+        final deadline = DateTime.now().add(const Duration(seconds: 25));
+        while (attempt == _attempt && DateTime.now().isBefore(deadline)) {
+          final app = (await TvApp.find(host: host)).where((a) => a.host == host).firstOrNull;
+          if (app != null && await _joinTvApp(device, host, app.port, const Duration(seconds: 6), attempt)) return true;
+        }
         return false;
       }
-      if (attempt != _attempt) return false;
+      if (device.tvPort != null || !await TvApp.available(host) || attempt != _attempt) return false;
+      await TvApp.open(host);
+    } catch (e) {
+      debugPrint('YouPipe: opening the TV app failed: $e');
+      return false;
     }
+    return _joinTvApp(device, host, null, const Duration(seconds: 15), attempt);
+  }
+
+  Future<bool> _joinTvApp(CastDevice device, String host, int? port, Duration timeout, int attempt) async {
+    if (attempt != _attempt) return false;
     final session = TvAppSession(host: host, port: port, name: device.name, onEnded: _onSessionEnded);
     _attach(session);
-    // On an Android TV the app is already open, unless it was closed since it was found.
-    final connected = await session.connect(timeout: Duration(seconds: port == null ? 15 : 6));
+    final connected = await session.connect(timeout: timeout);
     debugPrint('YouPipe: TV app on ${device.name}: ${connected ? 'connected' : 'no answer'}');
     if (!connected && _session == session) await _detach();
     return connected;
@@ -435,27 +460,48 @@ class CastController with WidgetsBindingObserver implements RemotePlayback {
 
   void _onSessionEnded() => unawaited(disconnect());
 
-  /// [known] with the ones the TV app is open on marked, then the TVs that only the app was found on.
+  /// [known] with the ones the TV app is on marked, then the TVs that only the app was found on: open ([apps]), or
+  /// installed on a Fire TV ([dial]).
   @visibleForTesting
-  static List<CastDevice> withTvApps(List<CastDevice> known, List<TvAppAddress> apps) {
+  static List<CastDevice> withTvApps(List<CastDevice> known, List<TvAppAddress> apps, [List<DialTv> dial = const []]) {
     final ports = {for (final a in apps) a.host: a.port};
+    final launch = {for (final d in dial) d.host: d.app};
+    // The TV's own name rather than the app's.
+    final names = {for (final a in apps) a.host: a.name, for (final d in dial) d.host: d.name};
     final hosts = {for (final d in known) d.host};
     return [
       for (final d in known)
-        if (ports[d.host] case final port?)
-          CastDevice(id: d.id, name: d.name, kind: d.kind, host: d.host, dlna: d.dlna, tvApp: true, tvPort: port)
+        if (names.containsKey(d.host))
+          CastDevice(
+            id: d.id,
+            name: d.name,
+            kind: d.kind,
+            host: d.host,
+            dlna: d.dlna,
+            tvApp: true,
+            tvPort: ports[d.host],
+            tvLaunch: launch[d.host],
+          )
         else
           d,
-      for (final a in apps)
-        if (!hosts.contains(a.host))
-          CastDevice(id: 'tv:${a.host}', name: a.name, kind: CastKind.tvApp, host: a.host, tvApp: true, tvPort: a.port),
+      for (final MapEntry(key: host, value: name) in names.entries)
+        if (!hosts.contains(host))
+          CastDevice(
+            id: 'tv:$host',
+            name: name,
+            kind: CastKind.tvApp,
+            host: host,
+            tvApp: true,
+            tvPort: ports[host],
+            tvLaunch: launch[host],
+          ),
     ];
   }
 
   void _update() {
     final chromecast = _chromecast?.status.value ?? const CastStatus();
     final session = _session?.status.value ?? _opening;
-    devices.value = withTvApps([...?_chromecast?.devices.value, ..._dlnaDevices], _tvApps);
+    devices.value = withTvApps([...?_chromecast?.devices.value, ..._dlnaDevices], _tvApps, _dialTvs);
     if (chromecast.state == CastState.connected || chromecast.state == CastState.connecting) {
       _status.value = chromecast;
       if (connectedDevice.value?.kind != CastKind.chromecast) {

@@ -40,7 +40,8 @@ When a device is chosen:
 1. **The YouPipe TV app:**
    - Samsung: if the TV at the device's address has version 1.0.13 or later installed (`TvApp.available`); it's opened if needed.
    - Android TV: if the app is open on the TV (`TvApp.find`, matched to a Chromecast or DLNA device by address, `CastController.withTvApps`).
-2. **Otherwise the device's own way:** the Cast SDK for a Chromecast, DLNA for a smart TV, both through the relay. The same happens when the TV app can't be opened or doesn't answer (within 15 s; 6 s on an Android TV, where it's already open).
+   - Fire TV: also when it's only installed; the TV opens it (`DialTv`, below).
+2. **Otherwise the device's own way:** the Cast SDK for a Chromecast, DLNA for a smart TV, both through the relay. The same happens when the TV app can't be opened or doesn't answer (within 15 s; 6 s on an Android TV, where it's already open; 25 s for a Fire TV to open it).
 
 The Cast sheet says "YouPipe TV" under a device that has the app. A TV that is neither a Chromecast nor a DLNA renderer, such as a Fire TV, is listed by its app alone; there's nothing to fall back to, so if the app is gone the phone disconnects.
 
@@ -51,7 +52,11 @@ The TV app gets the video from YouTube itself, so nothing goes through the phone
 - **On a Samsung TV** its own server (port 8001) does the rest, without pairing:
   - `GET /api/v2/applications/YouPipeTV1.YouPipe` says whether the app is installed and its version; `POST` opens it (on screen in about 2 s).
   - `ws://<tv>:8001/api/v2/channels/com.youpipe.tv.link` passes messages between everything that joins the channel.
-- **On an Android TV** the app is the server, at the same path on a port it announces as `_youpipe-tv._tcp`, only while it's on screen. It can't be opened from the phone.
+- **On an Android TV** the app is the server, at the same path on a port it announces as `_youpipe-tv._tcp`, only while it's on screen. It can't be opened from the phone, except on a Fire TV.
+- **On a Fire TV** its DIAL server opens the app (`lib/player/dial.dart`):
+  - Found with SSDP (`urn:dial-multiscreen-org:service:dial:1`); the description's `Application-URL` header is where its apps are. `GET …/YouPipeTV` is 404 without the app, so other DIAL TVs (Samsung too) aren't listed by this. `POST` opens it.
+  - The `Origin` header `package:com.youpipe.app` must be in the TV app's `whisperplay.xml`.
+  - Then the phone looks for the app's announcement until it has the port.
 - **Status:** the TV app reports its player every second, as long as it hears from a phone, which says hello every 5 s. Each play command carries a token that the TV sends back, so status messages about the video before are ignored; an unconfirmed command is sent again.
 - **Chosen on the TV:** when the TV app plays another video, the phone's watch page follows it.
 - **At the end** the phone picks the next video (queue or autoplay). If the phone is gone, the TV goes on by itself.
@@ -60,4 +65,4 @@ The TV app gets the video from YouTube itself, so nothing goes through the phone
 - **Downloaded videos** are also streamed by the TV on this route.
 - **Pitfall:** Node's built-in WebSocket client is refused by the TV ("can't find which Channel I'm in"); Dart's works (without compression), and so does a plain Python one.
 - **Checked on the user's Samsung TV:** opening the app, starting at the phone's position, pause, resume, seek, the next video at the end, volume, the remote (Home, picking a video, the phone following), a live stream, Disconnect, closing the TV app, and the DLNA route when the TV app counts as too old. Not tried: a Chromecast.
-- **Android TV, checked on 2026-12-28 in two halves:** the TV app on its own (YouPipe-TV's docs/link.md), and this app with a stand-in TV on the PC: finding it, connecting, play, pause, Disconnect. Not yet with a real Android TV.
+- **Checked on a Fire TV Stick (AFTKM) on 2026-12-28:** opening the closed app (about 6 s), reconnecting with it in the background, playing from the phone's position, pause, the remote with the phone following, leaving the app on the TV, and Disconnect. Not yet with a Google TV.

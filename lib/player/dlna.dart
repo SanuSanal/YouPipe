@@ -18,6 +18,34 @@ const _renderingControl = 'urn:schemas-upnp-org:service:RenderingControl:1';
 /// Must match CastProxy.DLNA_FEATURES: byte seeking allowed, streaming transfer.
 const _dlnaFeatures = 'DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000';
 
+/// Where the devices offering [target] on the LAN describe themselves (SSDP M-SEARCH).
+Future<Set<String>> ssdpSearch(String target, {Duration timeout = const Duration(seconds: 3)}) async {
+  final socket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
+  final locations = <String>{};
+  final location = RegExp(r'^location:\s*(\S+)', caseSensitive: false, multiLine: true);
+  socket.listen((event) {
+    if (event != RawSocketEvent.read) return;
+    final datagram = socket.receive();
+    if (datagram == null) return;
+    final match = location.firstMatch(utf8.decode(datagram.data, allowMalformed: true));
+    if (match != null) locations.add(match.group(1)!);
+  });
+  final search = utf8.encode(
+    'M-SEARCH * HTTP/1.1\r\n'
+    'HOST: 239.255.255.250:1900\r\n'
+    'MAN: "ssdp:discover"\r\n'
+    'MX: 2\r\n'
+    'ST: $target\r\n\r\n',
+  );
+  final group = InternetAddress('239.255.255.250');
+  socket.send(search, group, 1900);
+  await Future<void>.delayed(const Duration(milliseconds: 700));
+  socket.send(search, group, 1900); // UDP may drop the first one
+  await Future<void>.delayed(timeout);
+  socket.close();
+  return locations;
+}
+
 @immutable
 class DlnaRenderer {
   const DlnaRenderer({required this.udn, required this.name, required this.avTransport, this.renderingControl});
@@ -29,30 +57,7 @@ class DlnaRenderer {
 
   /// Finds MediaRenderers on the LAN (SSDP M-SEARCH) and reads their device descriptions.
   static Future<List<DlnaRenderer>> discover({Duration timeout = const Duration(seconds: 3)}) async {
-    final socket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
-    final locations = <String>{};
-    final location = RegExp(r'^location:\s*(\S+)', caseSensitive: false, multiLine: true);
-    socket.listen((event) {
-      if (event != RawSocketEvent.read) return;
-      final datagram = socket.receive();
-      if (datagram == null) return;
-      final match = location.firstMatch(utf8.decode(datagram.data, allowMalformed: true));
-      if (match != null) locations.add(match.group(1)!);
-    });
-    final search = utf8.encode(
-      'M-SEARCH * HTTP/1.1\r\n'
-      'HOST: 239.255.255.250:1900\r\n'
-      'MAN: "ssdp:discover"\r\n'
-      'MX: 2\r\n'
-      'ST: urn:schemas-upnp-org:device:MediaRenderer:1\r\n\r\n',
-    );
-    final group = InternetAddress('239.255.255.250');
-    socket.send(search, group, 1900);
-    await Future<void>.delayed(const Duration(milliseconds: 700));
-    socket.send(search, group, 1900); // UDP may drop the first one
-    await Future<void>.delayed(timeout);
-    socket.close();
-
+    final locations = await ssdpSearch('urn:schemas-upnp-org:device:MediaRenderer:1', timeout: timeout);
     final renderers = await Future.wait(locations.map(_describe));
     final seen = <String>{};
     return [

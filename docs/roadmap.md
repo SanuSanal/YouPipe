@@ -64,4 +64,4 @@
 - **4K plays at the display's resolution** (ExoPlayer's viewport cap).
 - **Made-for-kids videos have no captions, chapters or seek previews:** the client that serves them has none (streaming.md).
 - **Live streams can't be cast,** except to the YouPipe TV app (cast.md).
-- **The phone can't open the YouPipe TV app on an Android TV,** only on a Samsung one: there it has to be open already, or the phone casts the normal way (cast.md).
+- **The phone can't open the YouPipe TV app on an Android TV,** only on a Samsung TV or a Fire TV: elsewhere it has to be open already, or the phone casts the normal way (cast.md).

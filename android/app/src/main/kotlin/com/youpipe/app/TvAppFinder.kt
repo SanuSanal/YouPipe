@@ -18,13 +18,17 @@ class TvAppFinder(
     private val nsd = context.applicationContext.getSystemService(NsdManager::class.java)
     private val main = Handler(Looper.getMainLooper())
 
-    /** Looks for [DURATION_MS], then answers with each app's `name`, `host` and `port`. */
-    fun find(onDone: (List<Map<String, Any>>) -> Unit) {
+    /** Looks for [DURATION_MS] or until [wanted] is found, then answers with each app's `name`, `host` and `port`. */
+    fun find(
+        wanted: String?,
+        onDone: (List<Map<String, Any>>) -> Unit,
+    ) {
         val found = LinkedHashMap<String, Map<String, Any>>()
         // Older Android versions resolve one service at a time.
         val queue = ArrayDeque<NsdServiceInfo>()
         var resolving = false
         var done = false
+        var finish = {}
 
         fun resolveNext() {
             if (resolving || done) return
@@ -43,7 +47,7 @@ class TvAppFinder(
                                 found[host] = mapOf("name" to info.serviceName, "host" to host, "port" to info.port)
                             }
                             resolving = false
-                            resolveNext()
+                            if (host != null && host == wanted) finish() else resolveNext()
                         }
                     }
 
@@ -88,12 +92,15 @@ class TvAppFinder(
                     error: Int,
                 ) = Unit
             }
+        finish = {
+            if (!done) {
+                done = true
+                runCatching { nsd.stopServiceDiscovery(listener) }
+                onDone(found.values.toList())
+            }
+        }
         nsd.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, listener)
-        main.postDelayed({
-            done = true
-            runCatching { nsd.stopServiceDiscovery(listener) }
-            onDone(found.values.toList())
-        }, DURATION_MS)
+        main.postDelayed({ finish() }, DURATION_MS)
     }
 
     companion object {
