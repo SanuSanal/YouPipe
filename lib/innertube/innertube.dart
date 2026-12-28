@@ -154,7 +154,12 @@ class InnerTube {
 
   // Signed in -----------------------------------------------------------------------------------------------------
 
-  Future<AccountInfo?> accountInfo() async => parseAccountMenu(await _post('account/account_menu', const {}));
+  /// Who's signed in; null when YouTube doesn't say. Throws [SessionExpired] when it no longer accepts the cookie.
+  Future<AccountInfo?> accountInfo() async {
+    final menu = await _post('account/account_menu', const {});
+    if (isLoggedOut(menu)) throw const SessionExpired();
+    return parseAccountMenu(menu) ?? parseAccountMenu(await _post('account/accounts_list', const {}));
+  }
 
   /// An account feed as entries: `FEhistory`, `FElibrary`, `FEchannels` (subscriptions list), `FEsubscriptions`…
   Future<FeedPage> accountFeed(String browseId) async => parseFeedPage(await _post('browse', {'browseId': browseId}));
@@ -200,4 +205,9 @@ class InnerTube {
       ...more.videoIds.where((id) => !page.videoIds.contains(id)),
     ], more.continuation);
   }
+}
+
+/// The stored Google session no longer works (it expired, or was ended from the Google account).
+class SessionExpired implements Exception {
+  const SessionExpired();
 }

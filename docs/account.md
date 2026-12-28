@@ -6,6 +6,11 @@
   - The cookie is stored in `flutter_secure_storage` (`yt_cookie`).
   - **Never type credentials on the user's behalf** (AGENTS.md).
 - **Requests:** `InnerTube` adds `Cookie`, `Authorization: SAPISIDHASH …` (origin `https://www.youtube.com`), `X-Goog-AuthUser: 0` and `X-Origin` while the cookie holds `SAPISID` or `__Secure-3PAPISID`.
+- **Who's signed in** (`AuthController.loadAccount`, 2026-12-28):
+  - The You tab shows the account's photo, name and handle, and its button in the bottom bar shows the photo. "Signed in as …" follows the sign-in.
+  - They come from `account/account_menu`, or from the selected account in `account/accounts_list` when the menu has none. They're remembered in `flutter_secure_storage` (`yt_account`), so they show at once and offline, and are forgotten on sign-out.
+  - **An expired session gets no error:** YouTube answers normally, as if signed out, with `loggedOut: true` in `mainAppWebResponseContext` and no account in the menu. The app used to show "Signed in" with a `?` then. Now `InnerTube.accountInfo` throws `SessionExpired`, and the header says so, with **Sign in again**.
+  - Right after signing in, that answer can mean the cookies were read too early, so they're read again once after 2 s.
 - **What signing in adds:**
   - The account's YouTube recommendations, mixed into Home (`HomeMixer`, weight 3).
   - In the You tab: YouTube history (`FEhistory`), YouTube playlists (`FEplaylist_aggregation`), Watch later (`VLWL`), Liked videos (`VLLL`).

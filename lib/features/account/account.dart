@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -18,13 +19,22 @@ import '../../ui/widgets/video_tiles.dart';
 
 @immutable
 class AuthState {
-  const AuthState({this.signedIn = false, this.account});
+  const AuthState({this.signedIn = false, this.account, this.loading = false, this.expired = false});
 
   final bool signedIn;
+
+  /// Remembered from the last time, until it's loaded again; null when it was never loaded.
   final AccountInfo? account;
+  final bool loading;
+
+  /// YouTube no longer accepts the session, so requests are answered as if signed out.
+  final bool expired;
 }
 
 const _cookieKey = 'yt_cookie';
+
+/// Who's signed in, as JSON.
+const _accountKey = 'yt_account';
 const _cookies = MethodChannel('youpipe/cookies');
 
 /// Google sign-in (docs/account.md). Optional: everything works signed out. The session cookie lives in encrypted
@@ -42,13 +52,39 @@ class AuthController extends AsyncNotifier<AuthState> {
     _yt.cookie = cookie;
     _hookSync();
     if (!_yt.signedIn) return const AuthState();
+    AccountInfo? known;
     try {
-      return AuthState(signedIn: true, account: await _yt.accountInfo());
+      known = AccountInfo.fromJson(jsonDecode(await _storage.read(key: _accountKey) ?? 'null'));
     } catch (e) {
-      // Offline or a YouTube hiccup: stay signed in and show the account later.
-      debugPrint('YouPipe: account info failed: $e');
-      return const AuthState(signedIn: true);
+      debugPrint('YouPipe: remembered account unreadable: $e');
     }
+    // Once this state is in place.
+    Timer.run(() {
+      if (ref.mounted) unawaited(loadAccount());
+    });
+    return AuthState(signedIn: true, account: known, loading: true);
+  }
+
+  /// Asks YouTube who's signed in. Offline or on an error the account stays as it was.
+  Future<void> loadAccount() async {
+    final cookie = _yt.cookie;
+    final known = state.value?.account;
+    state = AsyncData(AuthState(signedIn: true, account: known, loading: true));
+    AccountInfo? account;
+    var expired = false;
+    try {
+      account = await _yt.accountInfo();
+      if (account == null) debugPrint('YouPipe: YouTube named no account');
+    } on SessionExpired {
+      debugPrint('YouPipe: the sign-in has expired');
+      expired = true;
+    } catch (e) {
+      debugPrint('YouPipe: account info failed: $e');
+    }
+    // Signed out, or in again, meanwhile.
+    if (!ref.mounted || _yt.cookie != cookie) return;
+    state = AsyncData(AuthState(signedIn: true, account: account ?? known, expired: expired));
+    if (account != null) await _storage.write(key: _accountKey, value: jsonEncode(account.toJson()));
   }
 
   /// Likes, subscriptions and Watch later also go to the account; the local library stays the source of truth.
@@ -67,18 +103,30 @@ class AuthController extends AsyncNotifier<AuthState> {
 
   /// Reads the WebView cookie jar once the login page lands on youtube.com. False if not signed in yet.
   Future<bool> completeSignIn() async {
+    if (!await _takeCookie()) return false;
+    state = const AsyncData(AuthState(signedIn: true, loading: true));
+    await _storage.delete(key: _accountKey);
+    await loadAccount();
+    if (state.value?.expired ?? false) {
+      // Read too early: the page was still setting its cookies.
+      await Future<void>.delayed(const Duration(seconds: 2));
+      if (await _takeCookie()) await loadAccount();
+    }
+    ref.invalidate(homeProvider);
+    return true;
+  }
+
+  Future<bool> _takeCookie() async {
     final cookie = await _cookies.invokeMethod<String>('get', {'url': 'https://www.youtube.com'});
     if (cookie == null || !isSignedInCookie(cookie)) return false;
     await _storage.write(key: _cookieKey, value: cookie);
     _yt.cookie = cookie;
-    final account = await _yt.accountInfo().catchError((Object _) => null);
-    state = AsyncData(AuthState(signedIn: true, account: account));
-    ref.invalidate(homeProvider);
     return true;
   }
 
   Future<void> signOut() async {
     await _storage.delete(key: _cookieKey);
+    await _storage.delete(key: _accountKey);
     _yt.cookie = null;
     await _cookies.invokeMethod<bool>('clear');
     state = const AsyncData(AuthState());
@@ -124,8 +172,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     final ok = await ref.read(authProvider.notifier).completeSignIn();
     if (!mounted) return;
     if (ok) {
+      final name = ref.read(authProvider).value?.account?.name;
       context.pop(true);
-      showSnack(context, 'Signed in');
+      showSnack(context, name == null ? 'Signed in' : 'Signed in as $name');
     } else {
       _finishing = false;
     }
@@ -144,6 +193,24 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           : null,
     ),
     body: WebViewWidget(controller: _controller),
+  );
+}
+
+/// The You tab's picture in the bottom bar, like YouTube's: the account's photo, ringed while selected. Null (the usual
+/// icon) while signed out or without a photo.
+Widget? accountNavIcon(BuildContext context, WidgetRef ref, bool selected) {
+  final auth = ref.watch(authProvider).value;
+  final photo = auth?.account?.photo;
+  if (auth == null || !auth.signedIn || auth.expired || photo == null) return null;
+  return Container(
+    width: 26,
+    height: 26,
+    padding: const EdgeInsets.all(2),
+    decoration: BoxDecoration(
+      shape: BoxShape.circle,
+      border: Border.all(color: selected ? context.yt.textPrimary : Colors.transparent, width: 1.5),
+    ),
+    child: Avatar(photo, size: 19),
   );
 }
 
@@ -202,8 +269,32 @@ Widget accountHeader(BuildContext context, WidgetRef ref) {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(account?.name ?? 'Signed in', style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
-                  if (account?.handle != null) Text(account!.handle!, style: TextStyle(color: c.textSecondary)),
+                  Text(
+                    account?.name ?? (auth.expired ? 'Signed out by YouTube' : 'Signed in'),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w700),
+                  ),
+                  if (auth.expired) ...[
+                    Text('Your sign-in has expired', style: TextStyle(color: c.textSecondary)),
+                    TextButton(
+                      style: TextButton.styleFrom(padding: EdgeInsets.zero, foregroundColor: c.link),
+                      onPressed: () => context.push('/login'),
+                      child: const Text('Sign in again'),
+                    ),
+                  ] else if (account != null) ...[
+                    if (account.handle ?? account.email case final detail? when detail != account.name)
+                      Text(detail, style: TextStyle(color: c.textSecondary)),
+                  ] else if (auth.loading)
+                    Text('Loading your account…', style: TextStyle(color: c.textSecondary))
+                  else ...[
+                    Text("Couldn't load your name and photo", style: TextStyle(color: c.textSecondary)),
+                    TextButton(
+                      style: TextButton.styleFrom(padding: EdgeInsets.zero, foregroundColor: c.link),
+                      onPressed: () => ref.read(authProvider.notifier).loadAccount(),
+                      child: const Text('Try again'),
+                    ),
+                  ],
                   TextButton(
                     style: TextButton.styleFrom(padding: EdgeInsets.zero, foregroundColor: c.link),
                     onPressed: () async {

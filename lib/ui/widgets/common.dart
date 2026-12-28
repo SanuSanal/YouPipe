@@ -55,19 +55,22 @@ class Avatar extends StatelessWidget {
   final String? url;
   final double size;
 
-  /// Shows the initial when there's no picture.
+  /// Shows the initial when there's no picture, or a person without a name either.
   final String? name;
 
   @override
   Widget build(BuildContext context) {
     if (url == null) {
+      final initial = name?.trim().replaceFirst('@', '').characters.firstOrNull?.toUpperCase();
       return CircleAvatar(
         radius: size / 2,
         backgroundColor: context.yt.chip,
-        child: Text(
-          (name ?? '?').replaceFirst('@', '').characters.firstOrNull?.toUpperCase() ?? '?',
-          style: TextStyle(fontSize: size * 0.42, color: context.yt.textPrimary, fontWeight: FontWeight.w500),
-        ),
+        child: initial == null
+            ? Icon(Symbols.person, size: size * 0.55, color: context.yt.textSecondary)
+            : Text(
+                initial,
+                style: TextStyle(fontSize: size * 0.42, color: context.yt.textPrimary, fontWeight: FontWeight.w500),
+              ),
       );
     }
     return YtImage(url, width: size, height: size, circle: true);
