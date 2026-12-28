@@ -25,6 +25,7 @@ import java.util.concurrent.Executors
 object CastProxy {
     private const val TAG = "YouPipeCastProxy"
     private const val KEEP_TOKENS = 4
+    private const val MAX_REFUSALS = 5
 
     /** Byte seeking allowed, streaming transfer (DLNA.ORG_OP=01, FLAGS). Also used in the DIDL metadata. */
     const val DLNA_FEATURES = "DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000"
@@ -32,6 +33,7 @@ object CastProxy {
     private sealed interface Source {
         data class Remote(
             val videoId: String,
+            val maxHighFpsHeight: Int,
         ) : Source
 
         data class Local(
@@ -39,12 +41,15 @@ object CastProxy {
         ) : Source
     }
 
-    /** A resolved googlevideo stream for one token. */
+    /** A streamed video resolved for one token: something that can write any byte range of one MP4. */
     private class Stream(
-        val url: String,
         val mime: String,
         val size: Long,
+        val write: (start: Long, end: Long, out: OutputStream) -> Unit,
     )
+
+    /** googlevideo refused the URL: it expired, or belongs to another address. */
+    private class RefusedException : Exception("HTTP 403")
 
     private val pool = Executors.newCachedThreadPool()
     private val sources = LinkedHashMap<String, Source>()
@@ -80,6 +85,7 @@ object CastProxy {
     fun register(
         videoId: String,
         localPath: String?,
+        maxHighFpsHeight: Int,
     ): Registered? {
         val host = lanAddress() ?: return null
         val token = UUID.randomUUID().toString().replace("-", "")
@@ -87,14 +93,14 @@ object CastProxy {
         synchronized(this) {
             start()
             port = server!!.localPort
-            sources[token] = if (localPath != null) Source.Local(File(localPath)) else Source.Remote(videoId)
+            sources[token] = if (localPath != null) Source.Local(File(localPath)) else Source.Remote(videoId, maxHighFpsHeight)
             while (sources.size > KEEP_TOKENS) {
                 val oldest = sources.keys.first()
                 sources.remove(oldest)
                 streams.remove(oldest)
             }
         }
-        val mime = if (localPath != null) mimeOf(File(localPath)) else streamFor(token, videoId, refresh = false).mime
+        val mime = if (localPath != null) mimeOf(File(localPath)) else streamFor(token, videoId, maxHighFpsHeight).mime
         return Registered("http://$host:$port/a/$token", mime)
     }
 
@@ -121,7 +127,7 @@ object CastProxy {
             val head = method == "HEAD"
             when (source) {
                 is Source.Local -> serveFile(source.file, request.headers["range"], head, out)
-                is Source.Remote -> serveRemote(token!!, source.videoId, request.headers["range"], head, out)
+                is Source.Remote -> serveRemote(token!!, source, request.headers["range"], head, out)
             }
             out.flush()
         }
@@ -151,52 +157,129 @@ object CastProxy {
 
     private fun serveRemote(
         token: String,
-        videoId: String,
+        source: Source.Remote,
         rangeHeader: String?,
         head: Boolean,
         out: OutputStream,
     ) {
-        var stream = streamFor(token, videoId, refresh = false)
+        val stream = streamFor(token, source.videoId, source.maxHighFpsHeight)
         val (start, end) = MiniHttp.parseRange(rangeHeader, stream.size)
         writeRangeHead(out, rangeHeader != null, start, end, stream.size, stream.mime)
-        if (head) return
-        var offset = start
-        var retried = false
-        while (offset <= end) {
-            val chunkEnd = minOf(end, offset + Googlevideo.CHUNK - 1)
-            Googlevideo.range(stream.url, offset, chunkEnd).use { response ->
-                if (response.code == 403 && !retried) {
-                    // The URL expired or was rejected: extract a fresh one once and carry on.
-                    retried = true
-                    stream = streamFor(token, videoId, refresh = true)
-                    return@use
-                }
-                if (!response.isSuccessful) throw IllegalStateException("HTTP ${response.code}")
-                val body = response.body?.byteStream() ?: throw IllegalStateException("Empty body")
-                offset += MiniHttp.copy(body, out)
+        if (!head) stream.write(start, end, out)
+    }
+
+    private fun streamFor(
+        token: String,
+        videoId: String,
+        maxHighFpsHeight: Int,
+    ): Stream {
+        synchronized(this) { streams[token] }?.let { return it }
+        val stream = resolve(videoId, maxHighFpsHeight)
+        return synchronized(this) { streams.getOrPut(token) { stream } }
+    }
+
+    /**
+     * YouTube's separate H.264 and AAC files joined into one MP4 ([JoinedMp4]); or its muxed MP4 (360p), which it
+     * rarely offers any more. Downloaded videos are served from their file instead.
+     */
+    private fun resolve(
+        videoId: String,
+        maxHighFpsHeight: Int,
+    ): Stream {
+        val found = StreamExtractorChannel.castStreams(videoId, maxHighFpsHeight)
+        val video = found.video
+        val audio = found.audio
+        if (video != null && audio != null) {
+            try {
+                val again = { StreamExtractorChannel.castStreams(videoId, maxHighFpsHeight) }
+                val joined =
+                    JoinedMp4.open(
+                        joinSource(video, Remote(video.url) { again().video?.takeIf { it.itag == video.itag }?.url }),
+                        joinSource(audio, Remote(audio.url) { again().audio?.takeIf { it.itag == audio.itag }?.url }),
+                    )
+                Log.d(TAG, "$videoId: joined ${video.height}p${video.fps}, ${joined.size} bytes")
+                return Stream("video/mp4", joined.size, joined::write)
+            } catch (e: Exception) {
+                if (found.muxed == null) throw e
+                Log.w(TAG, "$videoId: can't join, using the muxed stream: $e")
+            }
+        }
+        val muxed = found.muxed ?: throw IllegalStateException("No streams for $videoId")
+        val remote = Remote(muxed.content) { StreamExtractorChannel.castStreams(videoId, maxHighFpsHeight).muxed?.content }
+        val size =
+            muxed.itagItem?.contentLength?.takeIf { it > 0 }
+                ?: Googlevideo.range(muxed.content, 0, 0).use { Googlevideo.totalSize(it) }
+                ?: throw IllegalStateException("Unknown size")
+        Log.d(TAG, "$videoId: muxed ${muxed.height}p, $size bytes")
+        return Stream(muxed.format?.mimeType ?: "video/mp4", size) { start, end, out ->
+            var offset = start
+            while (offset <= end) {
+                val bytes = remote.read(offset, minOf(end, offset + Googlevideo.CHUNK - 1))
+                out.write(bytes)
+                offset += bytes.size
             }
         }
     }
 
-    /**
-     * YouTube's muxed MP4 (video and audio in one file, 360p): the one stream every Chromecast and DLNA TV can play
-     * from a plain URL. Downloaded videos are served from their file instead, at their own quality.
-     */
-    private fun streamFor(
-        token: String,
-        videoId: String,
-        refresh: Boolean,
-    ): Stream {
-        if (!refresh) synchronized(this) { streams[token] }?.let { return it }
-        val muxed = StreamExtractorChannel.castStream(videoId) ?: throw IllegalStateException("No streams for $videoId")
-        val url = muxed.content
-        val size =
-            muxed.itagItem?.contentLength?.takeIf { it > 0 }
-                ?: Googlevideo.range(url, 0, 0).use { Googlevideo.totalSize(it) }
-                ?: throw IllegalStateException("Unknown size")
-        val stream = Stream(url, muxed.format?.mimeType ?: "video/mp4", size)
-        synchronized(this) { streams[token] = stream }
-        return stream
+    private fun joinSource(
+        format: DashFormat,
+        remote: Remote,
+    ) = JoinedMp4.Source(format.init.last, format.index.first, format.index.last, remote::read)
+
+    /** One googlevideo file. [refresh] extracts a new URL for the same file, for when this one is refused. */
+    private class Remote(
+        @Volatile private var url: String,
+        private val refresh: () -> String?,
+    ) {
+        /** Exactly the bytes `start..end`, in requests of at most 1 MB. */
+        fun read(
+            start: Long,
+            end: Long,
+        ): ByteArray {
+            val bytes = ByteArray((end - start + 1).toInt())
+            var done = 0
+            while (done < bytes.size) {
+                val from = start + done
+                val chunk = chunk(from, minOf(end, from + Googlevideo.CHUNK - 1))
+                chunk.copyInto(bytes, done)
+                done += chunk.size
+            }
+            return bytes
+        }
+
+        private fun chunk(
+            start: Long,
+            end: Long,
+        ): ByteArray {
+            var tries = 0
+            while (true) {
+                val used = url
+                try {
+                    return fetch(used, start, end)
+                } catch (e: RefusedException) {
+                    // Now and then googlevideo refuses a good URL for a moment (docs/streaming.md), so new URLs
+                    // take turns with waiting.
+                    if (++tries > MAX_REFUSALS) throw e
+                    Log.d(TAG, "refused at $start, try $tries")
+                    Thread.sleep(400L * tries)
+                    // Another request may have replaced it already.
+                    if (tries % 2 == 0) synchronized(this) { if (url == used) refresh()?.let { url = it } }
+                }
+            }
+        }
+
+        private fun fetch(
+            url: String,
+            start: Long,
+            end: Long,
+        ): ByteArray =
+            Googlevideo.range(url, start, end).use { response ->
+                if (response.code == 403) throw RefusedException()
+                if (response.code != 206) throw IllegalStateException("HTTP ${response.code}")
+                val bytes = response.body?.bytes() ?: ByteArray(0)
+                check(bytes.isNotEmpty() && bytes.size <= end - start + 1) { "Got ${bytes.size} bytes at $start" }
+                bytes
+            }
     }
 
     private fun writeRangeHead(

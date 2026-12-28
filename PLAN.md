@@ -215,7 +215,7 @@ Shorts tab, comments (with replies), captions, chapters, storyboard seek preview
 
 ### Phase 4: polish and distribution
 
-- Cast: Chromecast and DLNA, relaying the muxed or progressive stream through `CastProxy`. Video over DLNA needs a single-file stream, so 360p muxed or a downloaded file.
+- Cast: Chromecast and DLNA, relaying the muxed or progressive stream through `CastProxy`. Video over DLNA needs a single-file stream, so the relay joins the video and audio files (docs/cast.md), or serves a downloaded file.
 - In-app updater pointed at `SanuSanal/YouPipe`, the tag-triggered release workflow, a GitHub Pages site, and screenshots.
 - Remote client config (WEB client version, parser toggles), shipped without a release.
 

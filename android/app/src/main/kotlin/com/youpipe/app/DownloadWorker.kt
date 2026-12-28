@@ -18,6 +18,8 @@ import androidx.work.workDataOf
 import kotlinx.coroutines.CancellationException
 import org.schabi.newpipe.extractor.stream.AudioTrackType
 import org.schabi.newpipe.extractor.stream.DeliveryMethod
+import org.schabi.newpipe.extractor.stream.Stream
+import org.schabi.newpipe.extractor.stream.StreamExtractor
 import java.io.File
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
@@ -46,42 +48,32 @@ class DownloadWorker(
         val audioTmp = File(dir, "$videoId.audio.part")
         return try {
             setForeground(foregroundInfo(0, 0))
-            StreamExtractorChannel.ensureInit(
-                inputData.getString(KEY_HL) ?: "en",
-                inputData.getString(KEY_GL) ?: "US",
-            )
+            val hl = inputData.getString(KEY_HL) ?: "en"
+            val gl = inputData.getString(KEY_GL) ?: "US"
+            StreamExtractorChannel.ensureInit(hl, gl)
             Googlevideo.attach(applicationContext)
-            val extractor = StreamExtractorChannel.fetchExtractor(videoId)
+            val (avc, aac, muxed) =
+                IosProducer.insteadOf(
+                    videoId,
+                    hl,
+                    gl,
+                    newPipe = { choose(StreamExtractorChannel.fetchExtractor(videoId), maxHeight) },
+                    fallback = { found ->
+                        val video = found.video.lastOrNull { it.height <= maxHeight } ?: found.video.firstOrNull()
+                        Triple(video?.let { Remote(it.url, it.size, it.height) }, found.audio?.let { Remote(it.url, it.size) }, null)
+                    },
+                )
             dir.mkdirs()
-            val avc =
-                extractor.videoOnlyStreams
-                    .filter { it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && it.isUrl }
-                    .filter { it.codec.orEmpty().startsWith("avc1") && it.height in 1..maxHeight }
-                    .maxWithOrNull(compareBy({ it.height }, { it.bitrate }))
-            val aac =
-                extractor.audioStreams
-                    .filter { it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && it.isUrl }
-                    .filter { it.audioTrackType == null || it.audioTrackType == AudioTrackType.ORIGINAL }
-                    .filter { it.codec.orEmpty().startsWith("mp4a") }
-                    .sortedBy { if (it.itagItem?.isDrc() == true) 1 else 0 }
-                    .maxByOrNull { it.bitrate }
-            val muxed =
-                extractor.videoStreams
-                    .filter { it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && it.isUrl && !it.isVideoOnly }
-                    .maxByOrNull { it.height }
             val height: Int
             if (avc != null && aac != null && avc.height > (muxed?.height ?: 0)) {
                 height = avc.height
-                val videoSize = avc.itagItem?.contentLength?.takeIf { it > 0 } ?: 0L
-                val audioSize = aac.itagItem?.contentLength?.takeIf { it > 0 } ?: 0L
-                val total = videoSize + audioSize
-                fetch(avc.content, videoTmp) { done -> progress(done, total) }
-                fetch(aac.content, audioTmp) { done -> progress(videoSize + done, total) }
+                val total = avc.size + aac.size
+                fetch(avc.url, videoTmp) { done -> progress(done, total) }
+                fetch(aac.url, audioTmp) { done -> progress(avc.size + done, total) }
                 mux(videoTmp, audioTmp, out)
             } else if (muxed != null) {
                 height = muxed.height
-                val total = muxed.itagItem?.contentLength ?: 0L
-                fetch(muxed.content, out) { done -> progress(done, total) }
+                fetch(muxed.url, out) { done -> progress(done, muxed.size) }
             } else {
                 throw IllegalStateException("No downloadable stream")
             }
@@ -97,6 +89,42 @@ class DownloadWorker(
             videoTmp.delete()
             audioTmp.delete()
         }
+    }
+
+    /** One file on googlevideo; [size] is 0 when unknown. */
+    private class Remote(
+        val url: String,
+        val size: Long,
+        val height: Int = 0,
+    )
+
+    /** The best H.264 video up to [maxHeight], the best AAC audio, and the muxed stream, where there are any. */
+    private fun choose(
+        extractor: StreamExtractor,
+        maxHeight: Int,
+    ): Triple<Remote?, Remote?, Remote?> {
+        fun size(s: Stream) = s.itagItem?.contentLength?.takeIf { it > 0 } ?: 0L
+        val avc =
+            extractor.videoOnlyStreams
+                .filter { it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && it.isUrl }
+                .filter { it.codec.orEmpty().startsWith("avc1") && it.height in 1..maxHeight }
+                .maxWithOrNull(compareBy({ it.height }, { it.bitrate }))
+        val aac =
+            extractor.audioStreams
+                .filter { it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && it.isUrl }
+                .filter { it.audioTrackType == null || it.audioTrackType == AudioTrackType.ORIGINAL }
+                .filter { it.codec.orEmpty().startsWith("mp4a") }
+                .sortedBy { if (it.itagItem?.isDrc() == true) 1 else 0 }
+                .maxByOrNull { it.bitrate }
+        val muxed =
+            extractor.videoStreams
+                .filter { it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && it.isUrl && !it.isVideoOnly }
+                .maxByOrNull { it.height }
+        return Triple(
+            avc?.let { Remote(it.content, size(it), it.height) },
+            aac?.let { Remote(it.content, size(it)) },
+            muxed?.let { Remote(it.content, size(it), it.height) },
+        )
     }
 
     private var lastProgress = 0L

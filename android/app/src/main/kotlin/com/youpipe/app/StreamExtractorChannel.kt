@@ -5,6 +5,7 @@ import android.media.MediaCodecList
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.text.TextUtils
 import android.util.Log
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
@@ -62,7 +63,15 @@ object StreamExtractorChannel {
                         return@setMethodCallHandler
                     }
                     val maxHeight = call.argument<Int>("maxHeight") ?: 1080
-                    run(result) { getVideoInfo(videoId, hl, gl, maxHeight) }
+                    run(result) {
+                        IosProducer.insteadOf(
+                            videoId,
+                            hl,
+                            gl,
+                            newPipe = { getVideoInfo(videoId, hl, gl, maxHeight) },
+                            fallback = { videoInfo(videoId, it, maxHeight) },
+                        )
+                    }
                 }
 
                 else -> result.notImplemented()
@@ -219,6 +228,53 @@ object StreamExtractorChannel {
         ).also { stage("done") }
     }
 
+    /** The same for a video that only [IosProducer] can get. The watch page's details come from InnerTube anyway. */
+    private fun videoInfo(
+        videoId: String,
+        found: IosProducer.Video,
+        maxHeight: Int,
+    ): Map<String, Any?> {
+        val video = found.video.filter { it.height <= maxHeight }.ifEmpty { found.video.take(1) }
+        val audio = found.audio
+        val dash =
+            if (found.live || video.isEmpty() || audio == null) null else dashInfo(video, audio, found.durationSeconds)
+        if (dash == null && found.hlsUrl == null) throw NoStreamsException(videoId)
+        Log.d("YouPipe", "getVideoInfo $videoId from IOS_PRODUCER, up to ${video.lastOrNull()?.height}p")
+        return linkedMapOf(
+            "videoId" to videoId,
+            "title" to found.title,
+            "channelId" to found.channelId,
+            "channelName" to found.channelName,
+            "channelVerified" to false,
+            "viewCount" to found.viewCount,
+            "description" to TextUtils.htmlEncode(found.description).replace("\n", "<br>"),
+            "durationSeconds" to found.durationSeconds,
+            "isLive" to found.live,
+            "isShort" to false,
+            "hlsUrl" to found.hlsUrl,
+            "dashMpd" to dash?.get("mpd"),
+            "dashHeights" to dash?.get("heights"),
+            "dashCodec" to dash?.get("codec"),
+            "dashUserAgent" to (dash?.get("url") as String?)?.let(Googlevideo::userAgentFor),
+            "hlsUserAgent" to found.hlsUrl?.let(Googlevideo::userAgentFor),
+            "captions" to emptyList<Any>(),
+            "storyboards" to emptyList<Any>(),
+            "chapters" to emptyList<Any>(),
+            "downloadOptions" to
+                if (dash == null) emptyList() else found.video.map { mapOf("height" to it.height, "size" to it.size + audio!!.size) },
+            "audio" to
+                listOfNotNull(audio).map {
+                    mapOf(
+                        "url" to it.url,
+                        "itag" to it.itag,
+                        "mimeType" to it.mimeType,
+                        "codec" to it.codec,
+                        "bitrate" to it.bitrate / 1000,
+                    )
+                },
+        )
+    }
+
     /** What [DownloadWorker] can make, by height, with the total size: H.264 + AAC, or the muxed stream. */
     private fun downloadOptions(
         extractor: StreamExtractor,
@@ -243,13 +299,52 @@ object StreamExtractorChannel {
         return options.entries.sortedBy { it.key }.map { mapOf("height" to it.key, "size" to it.value) }
     }
 
-    /** The muxed progressive stream for casting ([CastProxy]); network work. */
-    fun castStream(videoId: String): VideoStream? {
+    /** What [CastProxy] can serve: the H.264 and AAC files to join, and the muxed stream when YouTube has one. */
+    class CastStreams(
+        val video: DashFormat?,
+        val audio: DashFormat?,
+        val muxed: VideoStream?,
+    )
+
+    /**
+     * Streams for casting; network work. H.264 and AAC only, which every receiver plays. Above 30 fps the height is
+     * limited to [maxHighFpsHeight].
+     */
+    fun castStreams(
+        videoId: String,
+        maxHighFpsHeight: Int,
+    ): CastStreams {
+        fun best(all: List<DashFormat>) =
+            all
+                .filter { it.codec.startsWith("avc1") && it.height in 1..(if (it.fps > 30) maxHighFpsHeight else 1080) }
+                .maxWithOrNull(compareBy({ it.height }, { it.bitrate }))
         ensureInit("en", "US")
-        val extractor = fetchExtractor(videoId)
-        return extractor.videoStreams
-            .filter { it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && it.isUrl && !it.isVideoOnly }
-            .maxByOrNull { it.height }
+        return IosProducer.insteadOf(
+            videoId,
+            "en",
+            "US",
+            newPipe = {
+                val extractor = fetchExtractor(videoId)
+                CastStreams(
+                    video =
+                        best(
+                            extractor.videoOnlyStreams
+                                .filter { it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && it.isUrl && it.hasRanges() }
+                                .map { dashFormat(it) },
+                        ),
+                    audio =
+                        originalAudio(extractor.audioStreams)
+                            .filter { it.codec.orEmpty().startsWith("mp4a") && it.hasRanges() }
+                            .maxByOrNull { it.bitrate }
+                            ?.let { dashFormat(it) },
+                    muxed =
+                        extractor.videoStreams
+                            .filter { it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && it.isUrl && !it.isVideoOnly }
+                            .maxByOrNull { it.height },
+                )
+            },
+            fallback = { CastStreams(best(it.video), it.audio, null) },
+        )
     }
 
     private fun bestImage(
@@ -339,11 +434,38 @@ object StreamExtractorChannel {
                 .filter { it.hasRanges() }
                 .let { list -> list.filter { it.codec.orEmpty().contains("opus") }.ifEmpty { list } }
                 .maxByOrNull { it.bitrate } ?: return null
-        return mapOf(
+        return dashInfo(video.map { dashFormat(it) }, dashFormat(audio), duration)
+    }
+
+    private fun dashInfo(
+        video: List<DashFormat>,
+        audio: DashFormat,
+        duration: Long,
+    ): Map<String, Any?> =
+        mapOf(
             "mpd" to buildMpd(video, audio, duration),
             "heights" to video.map { it.height },
             "codec" to video.last().codec,
-            "url" to video.last().content,
+            "url" to video.last().url,
+        )
+
+    private fun dashFormat(s: Stream): DashFormat {
+        val i = s.itagItem!!
+        val video = s as? VideoStream
+        val audio = s as? AudioStream
+        return DashFormat(
+            itag = video?.itag ?: audio?.itag ?: 0,
+            url = s.content,
+            mimeType = s.format?.mimeType ?: if (video != null) "video/mp4" else "audio/mp4",
+            codec = (video?.codec ?: audio?.codec).orEmpty(),
+            bitrate = video?.bitrate ?: audio?.bitrate ?: 0,
+            init = i.initStart.toLong()..i.initEnd.toLong(),
+            index = i.indexStart.toLong()..i.indexEnd.toLong(),
+            width = video?.width ?: 0,
+            height = video?.height ?: 0,
+            fps = video?.fps ?: 0,
+            sampleRate = i.sampleRate,
+            size = i.contentLength.coerceAtLeast(0),
         )
     }
 
@@ -354,16 +476,14 @@ object StreamExtractorChannel {
             .replace(">", "&gt;")
             .replace("\"", "&quot;")
 
-    private fun segmentBase(s: Stream): String {
-        val i = s.itagItem!!
-        return "<BaseURL>${xml(s.content)}</BaseURL>" +
-            "<SegmentBase indexRange=\"${i.indexStart}-${i.indexEnd}\">" +
-            "<Initialization range=\"${i.initStart}-${i.initEnd}\"/></SegmentBase>"
-    }
+    private fun segmentBase(f: DashFormat): String =
+        "<BaseURL>${xml(f.url)}</BaseURL>" +
+            "<SegmentBase indexRange=\"${f.index.first}-${f.index.last}\">" +
+            "<Initialization range=\"${f.init.first}-${f.init.last}\"/></SegmentBase>"
 
     private fun buildMpd(
-        video: List<VideoStream>,
-        audio: AudioStream,
+        video: List<DashFormat>,
+        audio: DashFormat,
         durationSeconds: Long,
     ): String =
         buildString {
@@ -371,19 +491,17 @@ object StreamExtractorChannel {
             append("<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" profiles=\"urn:mpeg:dash:profile:isoff-on-demand:2011\"")
             append(" type=\"static\" minBufferTime=\"PT1.5S\" mediaPresentationDuration=\"PT${durationSeconds}S\">")
             append("<Period>")
-            val videoMime = video.first().format?.mimeType ?: "video/mp4"
-            append("<AdaptationSet id=\"0\" contentType=\"video\" mimeType=\"$videoMime\">")
+            append("<AdaptationSet id=\"0\" contentType=\"video\" mimeType=\"${video.first().mimeType}\">")
             video.forEachIndexed { n, v ->
-                append("<Representation id=\"v$n\" codecs=\"${xml(v.codec.orEmpty())}\" bandwidth=\"${v.bitrate}\"")
+                append("<Representation id=\"v$n\" codecs=\"${xml(v.codec)}\" bandwidth=\"${v.bitrate}\"")
                 append(" width=\"${v.width}\" height=\"${v.height}\"")
                 if (v.fps > 0) append(" frameRate=\"${v.fps}\"")
                 append(">${segmentBase(v)}</Representation>")
             }
             append("</AdaptationSet>")
-            val audioMime = audio.format?.mimeType ?: "audio/mp4"
-            append("<AdaptationSet id=\"1\" contentType=\"audio\" mimeType=\"$audioMime\">")
-            append("<Representation id=\"a0\" codecs=\"${xml(audio.codec.orEmpty())}\" bandwidth=\"${audio.bitrate}\"")
-            audio.itagItem?.sampleRate?.takeIf { it > 0 }?.let { append(" audioSamplingRate=\"$it\"") }
+            append("<AdaptationSet id=\"1\" contentType=\"audio\" mimeType=\"${audio.mimeType}\">")
+            append("<Representation id=\"a0\" codecs=\"${xml(audio.codec)}\" bandwidth=\"${audio.bitrate}\"")
+            if (audio.sampleRate > 0) append(" audioSamplingRate=\"${audio.sampleRate}\"")
             append(">${segmentBase(audio)}</Representation>")
             append("</AdaptationSet></Period></MPD>")
         }

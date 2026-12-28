@@ -6,11 +6,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:youpipe/data/video_info.dart';
+import 'package:youpipe/features/cast/cast_feature.dart';
 import 'package:youpipe/features/settings/settings_screen.dart';
 import 'package:youpipe/features/update/update.dart';
 import 'package:youpipe/features/update/update_sheet.dart';
 import 'package:youpipe/features/update/updater.dart';
 import 'package:youpipe/innertube/innertube.dart';
+import 'package:youpipe/player/cast.dart';
 import 'package:youpipe/player/video_player_service.dart';
 import 'package:youpipe/providers.dart';
 import 'package:youpipe/ui/theme/yt_theme.dart';
@@ -123,6 +125,17 @@ void main() {
         await tester.tap(find.text('open'));
         await tester.pumpAndSettle();
         expect(find.text('Try again'), findsOneWidget);
+        await expectAccessible(tester);
+      });
+
+      testWidgets('TV remote', (tester) async {
+        await pumpApp(
+          tester,
+          brightness,
+          const Scaffold(body: TvRemoteSheet()),
+          overrides: [castStatusProvider.overrideWithValue(const CastStatus())],
+        );
+        expect(find.byTooltip('Home'), findsOneWidget);
         await expectAccessible(tester);
       });
 

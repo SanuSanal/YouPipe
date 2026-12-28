@@ -76,7 +76,7 @@ flutter {
 
 dependencies {
     // Stream URLs, video info and comments (docs/streaming.md). Browse/search/next use our own Dart InnerTube client.
-    implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.26.5")
+    implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.2")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     // Downloads run as WorkManager jobs so they survive the app closing (docs/downloads.md).
     implementation("androidx.work:work-runtime-ktx:2.10.5")
@@ -84,5 +84,6 @@ dependencies {
     implementation("com.google.android.gms:play-services-cast-framework:22.3.1")
     implementation("androidx.mediarouter:mediarouter:1.8.1")
     implementation("androidx.core:core-ktx:1.17.0")
+    testImplementation("junit:junit:4.13.2")
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
 }

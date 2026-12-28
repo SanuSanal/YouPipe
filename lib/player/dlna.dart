@@ -18,6 +18,34 @@ const _renderingControl = 'urn:schemas-upnp-org:service:RenderingControl:1';
 /// Must match CastProxy.DLNA_FEATURES: byte seeking allowed, streaming transfer.
 const _dlnaFeatures = 'DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000';
 
+/// Where the devices offering [target] on the LAN describe themselves (SSDP M-SEARCH).
+Future<Set<String>> ssdpSearch(String target, {Duration timeout = const Duration(seconds: 3)}) async {
+  final socket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
+  final locations = <String>{};
+  final location = RegExp(r'^location:\s*(\S+)', caseSensitive: false, multiLine: true);
+  socket.listen((event) {
+    if (event != RawSocketEvent.read) return;
+    final datagram = socket.receive();
+    if (datagram == null) return;
+    final match = location.firstMatch(utf8.decode(datagram.data, allowMalformed: true));
+    if (match != null) locations.add(match.group(1)!);
+  });
+  final search = utf8.encode(
+    'M-SEARCH * HTTP/1.1\r\n'
+    'HOST: 239.255.255.250:1900\r\n'
+    'MAN: "ssdp:discover"\r\n'
+    'MX: 2\r\n'
+    'ST: $target\r\n\r\n',
+  );
+  final group = InternetAddress('239.255.255.250');
+  socket.send(search, group, 1900);
+  await Future<void>.delayed(const Duration(milliseconds: 700));
+  socket.send(search, group, 1900); // UDP may drop the first one
+  await Future<void>.delayed(timeout);
+  socket.close();
+  return locations;
+}
+
 @immutable
 class DlnaRenderer {
   const DlnaRenderer({required this.udn, required this.name, required this.avTransport, this.renderingControl});
@@ -29,30 +57,7 @@ class DlnaRenderer {
 
   /// Finds MediaRenderers on the LAN (SSDP M-SEARCH) and reads their device descriptions.
   static Future<List<DlnaRenderer>> discover({Duration timeout = const Duration(seconds: 3)}) async {
-    final socket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
-    final locations = <String>{};
-    final location = RegExp(r'^location:\s*(\S+)', caseSensitive: false, multiLine: true);
-    socket.listen((event) {
-      if (event != RawSocketEvent.read) return;
-      final datagram = socket.receive();
-      if (datagram == null) return;
-      final match = location.firstMatch(utf8.decode(datagram.data, allowMalformed: true));
-      if (match != null) locations.add(match.group(1)!);
-    });
-    final search = utf8.encode(
-      'M-SEARCH * HTTP/1.1\r\n'
-      'HOST: 239.255.255.250:1900\r\n'
-      'MAN: "ssdp:discover"\r\n'
-      'MX: 2\r\n'
-      'ST: urn:schemas-upnp-org:device:MediaRenderer:1\r\n\r\n',
-    );
-    final group = InternetAddress('239.255.255.250');
-    socket.send(search, group, 1900);
-    await Future<void>.delayed(const Duration(milliseconds: 700));
-    socket.send(search, group, 1900); // UDP may drop the first one
-    await Future<void>.delayed(timeout);
-    socket.close();
-
+    final locations = await ssdpSearch('urn:schemas-upnp-org:device:MediaRenderer:1', timeout: timeout);
     final renderers = await Future.wait(locations.map(_describe));
     final seen = <String>{};
     return [
@@ -92,7 +97,7 @@ class DlnaRenderer {
 }
 
 /// A connection to one renderer, following it by polling (renderers can't push to us here).
-class DlnaSession implements RemotePlayback {
+class DlnaSession implements CastSession {
   DlnaSession(this.renderer, {required this.onEnded})
     : _status = ValueNotifier(CastStatus(state: CastState.connecting, device: renderer.name));
 
@@ -112,6 +117,12 @@ class DlnaSession implements RemotePlayback {
   Duration _position = Duration.zero;
   Duration? _duration;
   bool _sawPlaying = false;
+
+  /// Since when the renderer should have been playing [_url].
+  DateTime? _loadedAt;
+
+  /// Longer than a TV needs to open a video; after this one that never played has failed.
+  static const _startTimeout = Duration(seconds: 30);
 
   /// Renderers only seek once playing, so a start position waits for that.
   Duration? _pendingSeek;
@@ -141,6 +152,7 @@ class DlnaSession implements RemotePlayback {
     _poll = Timer.periodic(const Duration(seconds: 1), (_) => _refresh());
   }
 
+  @override
   Future<void> close() async {
     _poll?.cancel();
     _poll = null;
@@ -159,6 +171,9 @@ class DlnaSession implements RemotePlayback {
     Duration position = Duration.zero,
     bool autoplay = true,
   }) async {
+    // Resolving takes seconds: the last video must not count as failed or finished meanwhile.
+    _loadedAt = null;
+    _sawPlaying = false;
     final relay = await CastRelay.url(item.id, localPath);
     _url = relay.url;
     _sawPlaying = false;
@@ -172,7 +187,10 @@ class DlnaSession implements RemotePlayback {
       'CurrentURI': relay.url,
       'CurrentURIMetaData': _didl(item, relay.url, relay.contentType),
     });
-    if (autoplay) await play();
+    if (autoplay) {
+      await play();
+      _loadedAt = DateTime.now();
+    }
     return relay.url;
   }
 
@@ -237,9 +255,11 @@ class DlnaSession implements RemotePlayback {
           // otherwise it was stopped on the TV.
           final duration = _duration;
           final nearEnd = duration != null && _position >= duration - const Duration(seconds: 5);
+          final loadedAt = _loadedAt;
+          final neverStarted = loadedAt != null && DateTime.now().difference(loadedAt) > _startTimeout;
           update = RemotePlayer(
             state: RemoteState.idle,
-            idleReason: _sawPlaying ? (nearEnd ? 'finished' : 'canceled') : null,
+            idleReason: _sawPlaying ? (nearEnd ? 'finished' : 'canceled') : (neverStarted ? 'error' : null),
             position: _position,
             duration: _duration,
             url: _url,

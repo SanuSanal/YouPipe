@@ -292,7 +292,8 @@ class PlaybackController extends Notifier<NowPlaying?> {
   }
 
   /// Next in the queue, else (with Autoplay on, or when [force]d by the Next button) the first related video.
-  Future<void> next({bool force = true}) async {
+  /// Without [countdown] the next video starts straight away (casting: the player has no room for the card).
+  Future<void> next({bool force = true, bool countdown = true}) async {
     final s = state;
     if (s == null) return;
     ref.read(upNextCountdownProvider.notifier).cancel();
@@ -302,7 +303,7 @@ class PlaybackController extends Notifier<NowPlaying?> {
     if (upNext == null || state?.video.id != s.video.id) return;
     // On the watch page YouTube counts down first, with Cancel; in the mini player, PiP or the background the next
     // video just starts.
-    if (!force && _watching) {
+    if (!force && countdown && _watching) {
       ref.read(upNextCountdownProvider.notifier).start(upNext, () => _playUpNext(s, upNext));
       return;
     }

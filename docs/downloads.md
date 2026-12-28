@@ -4,7 +4,7 @@
 - **The job (`DownloadWorker.kt`):**
   - **Why WorkManager:** it runs as a WorkManager job with a foreground data-sync notification, so downloads continue when the app is closed. This fixes YouPipe Music's known gap.
   - **The steps:**
-    1. Resolve fresh streams with NewPipeExtractor. URLs are bound to this phone and expire, so they're never passed in from Dart.
+    1. Resolve fresh streams with NewPipeExtractor (made-for-kids videos: `IosProducer.kt`, streaming.md). URLs are bound to this phone and expire, so they're never passed in from Dart.
     2. Fetch the H.264 video-only stream and the best AAC stream in 1 MB ranges with the matching User-Agent (`Googlevideo`).
     3. Mux them into `<appSupport>/downloads/<videoId>.mp4` with `MediaMuxer`. At ≤360p, the muxed stream is downloaded directly instead.
   - Progress goes to the notification and to WorkManager's progress data.
