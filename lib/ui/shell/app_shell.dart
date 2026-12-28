@@ -726,6 +726,9 @@ class _MiniProgress extends ConsumerWidget {
   }
 }
 
+/// The You tab's picture (the signed-in account's), or null for the usual icon.
+Widget? Function(BuildContext context, WidgetRef ref, bool selected)? youNavIconBuilder;
+
 const _navLabels = ['Home', 'Shorts', 'Subscriptions', 'You'];
 
 /// One destination of the bottom bar or the side rail: the icon (filled when selected) over its label.
@@ -747,7 +750,11 @@ class _NavItem extends StatelessWidget {
       0 => Icon(Symbols.home, fill: selected ? 1 : 0, size: 26, weight: 300),
       1 => ShortsIcon(size: 26, filled: selected, color: c.textPrimary),
       2 => Icon(Symbols.subscriptions, fill: selected ? 1 : 0, size: 26, weight: 300),
-      _ => Icon(Symbols.account_circle, fill: selected ? 1 : 0, size: 26, weight: 300),
+      _ => Consumer(
+        builder: (context, ref, _) =>
+            youNavIconBuilder?.call(context, ref, selected) ??
+            Icon(Symbols.account_circle, fill: selected ? 1 : 0, size: 26, weight: 300),
+      ),
     };
     return FocusHighlight(
       radius: 12,

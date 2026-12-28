@@ -255,6 +255,18 @@ class AccountInfo {
   final String? email;
   final String? handle;
   final String? photo;
+
+  static AccountInfo? fromJson(Object? json) => switch (json) {
+    {'name': final String name} => AccountInfo(
+      name: name,
+      email: json['email'] as String?,
+      handle: json['handle'] as String?,
+      photo: json['photo'] as String?,
+    ),
+    _ => null,
+  };
+
+  Map<String, Object?> toJson() => {'name': name, 'email': email, 'handle': handle, 'photo': photo};
 }
 
 /// One page of the Shorts feed: video ids only; metadata comes with each Short's video info.

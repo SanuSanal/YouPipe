@@ -722,22 +722,37 @@ CommentData? _comment(Json vm, Map<String, Json> entities, Json? thread) {
   );
 }
 
+/// Whether YouTube answered as if nobody was signed in. It does that, with a normal response, when the session has
+/// expired.
+bool isLoggedOut(Json data) => nav<bool>(data, ['responseContext', 'mainAppWebResponseContext', 'loggedOut']) ?? false;
+
+/// Who's signed in, from `account/account_menu`, or from `account/accounts_list` (the selected account).
 AccountInfo? parseAccountMenu(Json data) {
-  final header = nav<Json>(data, [
-    'actions',
-    0,
-    'openPopupAction',
-    'popup',
-    'multiPageMenuRenderer',
-    'header',
-    'activeAccountHeaderRenderer',
-  ]);
-  final name = textOf(header?['accountName']);
-  if (header == null || name == null) return null;
-  return AccountInfo(
-    name: name,
-    email: textOf(header['email']),
-    handle: textOf(header['channelHandle']),
-    photo: _bestImage(header['accountPhoto']),
-  );
+  final header =
+      _firstUnder(data, 'activeAccountHeaderRenderer') ??
+      _firstUnder(data, 'accountItem', where: (a) => a['isSelected'] == true);
+  if (header == null) return null;
+  final email = textOf(header['email']) ?? textOf(header['accountByline']);
+  final handle = textOf(header['channelHandle']);
+  final name = [textOf(header['accountName']), handle, email].nonNulls.where((t) => t.trim().isNotEmpty).firstOrNull;
+  if (name == null) return null;
+  return AccountInfo(name: name, email: email, handle: handle, photo: _bestImage(header['accountPhoto']));
+}
+
+/// The first [key] object under [node] that passes [where].
+Json? _firstUnder(Object? node, String key, {bool Function(Json)? where}) {
+  if (node is Map) {
+    final v = node[key];
+    if (v is Json && (where == null || where(v))) return v;
+  }
+  final children = switch (node) {
+    final Map m => m.values,
+    final List l => l,
+    _ => const <Object?>[],
+  };
+  for (final c in children) {
+    final found = _firstUnder(c, key, where: where);
+    if (found != null) return found;
+  }
+  return null;
 }

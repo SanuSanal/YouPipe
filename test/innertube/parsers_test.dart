@@ -186,6 +186,56 @@ void main() {
     expect(page.continuation, isNotNull);
   });
 
+  test('the account: name, handle and photo, also from the accounts list; an expired session says so', () {
+    const photo = {
+      'thumbnails': [
+        {'url': 'https://yt3.ggpht.com/a=s108', 'width': 108},
+      ],
+    };
+    final menu = parseAccountMenu({
+      'actions': [
+        {
+          'openPopupAction': {
+            'popup': {
+              'multiPageMenuRenderer': {
+                'header': {
+                  'activeAccountHeaderRenderer': {
+                    'accountName': {'simpleText': 'Test User'},
+                    'channelHandle': {'simpleText': '@testuser'},
+                    'accountPhoto': photo,
+                  },
+                },
+              },
+            },
+          },
+        },
+      ],
+    })!;
+    expect((menu.name, menu.handle, menu.photo), ('Test User', '@testuser', 'https://yt3.ggpht.com/a=s108'));
+    expect(AccountInfo.fromJson(jsonDecode(jsonEncode(menu.toJson())))!.photo, menu.photo);
+
+    Map<String, dynamic> item(String name, {required bool selected}) => {
+      'accountItem': {
+        'accountName': {'simpleText': name},
+        'isSelected': selected,
+        'accountPhoto': photo,
+      },
+    };
+    final listed = parseAccountMenu({
+      'contents': [item('Other', selected: false), item('Me', selected: true)],
+    })!;
+    expect((listed.name, listed.handle), ('Me', null));
+
+    final out = {
+      'responseContext': {
+        'mainAppWebResponseContext': {'loggedOut': true},
+      },
+    };
+    expect(isLoggedOut(out), isTrue);
+    expect(parseAccountMenu(out), isNull);
+    expect(isLoggedOut(const {}), isFalse);
+  });
+
   test('comments: entities give author, avatar, text, likes, replies and the sort options', () {
     final page = parseComments(fixture('comments'));
     expect(page.comments.length, greaterThanOrEqualTo(10));

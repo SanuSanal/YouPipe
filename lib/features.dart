@@ -46,9 +46,10 @@ void registerFeatures() {
   extraDetailRoutes.add(() => GoRoute(path: 'downloads', builder: (_, _) => const DownloadsScreen()));
   youExtraEntries.add((icon: Symbols.download, label: 'Downloads', onTap: openDownloads));
 
-  // Optional Google sign-in: the You header, the login page, account lists, and syncing likes/subscriptions.
+  // Optional Google sign-in: the You header and tab picture, the login page, account lists, and syncing likes/subscriptions.
   rootProviders.add(authProvider);
   youHeaderBuilder = accountHeader;
+  youNavIconBuilder = accountNavIcon;
   extraRootRoutes.add(
     GoRoute(path: '/login', parentNavigatorKey: rootNavigatorKey, builder: (_, _) => const LoginScreen()),
   );

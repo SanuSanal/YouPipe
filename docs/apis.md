@@ -46,7 +46,7 @@ Every network API and native channel YouPipe talks to. Nothing here is secret, a
 | `playlist(id)` | `browse` | `browseId: VL<id>` | Continuation via `continuationItemViewModel` |
 | `browseContinuation` | `browse` | `continuation` | Items under `onResponseReceivedActions` |
 | `shorts([token])` | `reel/reel_watch_sequence` | `sequenceParams` (`CA8%3D` fresh) | 1 entry, then 12 per page |
-| `accountInfo()` | `account/account_menu` | none | Signed in |
+| `accountInfo()` | `account/account_menu`, then `account/accounts_list` if it names no account | none | Signed in; `loggedOut: true` means the session expired |
 | `accountFeed(id)` | `browse` | `FEhistory`, `FEplaylist_aggregation` | Signed in |
 | `subscribedChannels()` | `browse` `FEchannels`, then `guide` when it's empty | The account's subscriptions: a shelf of `channelRenderer`s; with none, the page holds only its sort menu, and the sidebar (`guideSubscriptionsSectionRenderer`) confirms | Signed in |
 | `like(id, liked:)` | `like/like`, `like/removelike` | `target: {videoId}` | Signed in |
