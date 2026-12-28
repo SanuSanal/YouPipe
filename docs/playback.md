@@ -9,6 +9,7 @@
     3. the DASH manifest;
     4. muxed 360p.
   - **Recovery:** a mid-play error (an expired or rejected URL, or the network dropping) re-resolves and resumes at the same position: the last one seen before the error, since `video_player` resets the value to 0:00 and speed 1 when it errors. Before 2026-10-05 it read the reset value, so a stall that ended in an error restarted the video from the beginning.
+    - A video that was paused stays paused (since 2026-12-28; before, one handed back by the TV could start playing).
     - Up to 3 re-resolves in a row (`VideoPlayerService.nextRecovery`); playing a minute past the last recovery point earns a fresh budget, so a long video recovers as often as it needs to but a broken stream doesn't loop. Before 2026-10-04 it was once per video, so a long background session ended on "Tap to retry".
     - **Offline:** if the re-resolve fails and `www.youtube.com` doesn't resolve, the video stays loading and tries again after 5, 15, 30 s and then every minute, for about 5 minutes. The media notification shows buffering meanwhile (still "playing", so the service stays in the foreground). Only then does the error show.
   - **Completion:** it fires `completed` when a video ends.

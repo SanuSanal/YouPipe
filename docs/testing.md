@@ -5,6 +5,7 @@
 ```bash
 flutter analyze                          # must report no issues
 flutter test                             # offline: parsers against the recorded fixtures
+cd android && ./gradlew :app:testDebugUnitTest   # the Kotlin tests (after a Flutter build; CI doesn't run them)
 flutter test --tags live --run-skipped   # hits the real InnerTube API (smoke test for YouTube changes)
 ```
 
@@ -21,6 +22,7 @@ flutter test --tags live --run-skipped   # hits the real InnerTube API (smoke te
 | `test/accessibility_test.dart` | Text contrast (WCAG AA) and tap targets in both themes at 360 dp, with Roboto loaded from the Flutter SDK when it's there (CI may only have the wider test font, so layouts must hold with either): the update sheet (normal, failed, and at Android's largest font size, 2x), Settings, the error view. Caught the light-mode Update button's black-on-black text |
 | `test/playback_test.dart` | The recovery budget, live HLS position capping, the live lag behind the LIVE badge (`LiveLag`), the Up next countdown, and how the media session ends (paused before idle while playing, so no stale notification) |
 | `test/html_text_test.dart` | HTML entity decoding in descriptions and comments (`&apos;`, numeric, no double decoding) |
+| `android/app/src/test/.../JoinedMp4Test.kt` | The joined file for casting: every sample once at its own time, short pieces in turn, the index and seek table, any byte range |
 
 ## Tablets and TVs (emulators)
 

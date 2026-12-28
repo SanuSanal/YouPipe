@@ -12,7 +12,7 @@ YouPipe: a Flutter (Android) YouTube client. It copies the YouTube Android UI an
 Decisions that are easy to break by accident:
 
 - **No YouTube.js or other JS client.** Browse, search and account stay in `lib/innertube/` (pure Dart).
-- **Stream URLs come from NewPipeExtractor** through the Kotlin channel. InnerTube `/player` URLs stop at about 1 MB without a PO token.
+- **Stream URLs come from NewPipeExtractor** through the Kotlin channel. InnerTube `/player` URLs stop at about 1 MB without a PO token. The one exception is made-for-kids videos, which only the IOS_PRODUCER client serves (`IosProducer.kt`, docs/streaming.md).
 - **Each stream source has its own User-Agent.** The DASH streams and the muxed stream can come from different InnerTube clients, and a URL only plays with its own client's User-Agent (docs/streaming.md).
 - **Comments are parsed in Dart** (`parseComments`); NewPipeExtractor v0.26.5 misses comment avatars (docs/innertube.md).
 - **Optional features register through hooks** in `lib/features.dart`; core screens don't import them (docs/architecture.md).

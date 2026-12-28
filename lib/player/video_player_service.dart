@@ -385,8 +385,10 @@ class VideoPlayerService {
   /// Re-opens [id] at [at] after a mid-play failure. While the device is offline it keeps the video loading and
   /// tries again with backoff (the network often comes back when the screen turns on or Wi-Fi reconnects).
   Future<void> _recover(String id, Duration at, double speed, int recoveries) async {
+    // A video that was paused (casting, or just handed back by the TV) stays paused.
+    final play = sessionPlaying;
     for (var attempt = 0; ; attempt++) {
-      final ok = await open(id, start: at, speed: speed, recovering: true, recoveries: recoveries);
+      final ok = await open(id, start: at, autoplay: play, speed: speed, recovering: true, recoveries: recoveries);
       if (ok) return;
       final failure = _failure;
       // Replaced by a newer open (another video, a tap on Retry): that one is in charge now.
@@ -396,7 +398,7 @@ class VideoPlayerService {
         return;
       }
       debugPrint('YouPipe: offline, retrying $id in ${_offlineBackoff[attempt].inSeconds}s');
-      handler?.waiting();
+      if (play) handler?.waiting();
       await Future<void>.delayed(_offlineBackoff[attempt]);
       if (_loads != failure.$1) return;
     }

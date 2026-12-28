@@ -2,18 +2,21 @@ import 'dart:async';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_symbols_icons/symbols.dart';
 
 import '../../innertube/models.dart';
 import '../../player/cast.dart';
+import '../../player/tv_app.dart';
 import '../../providers.dart';
 import '../../ui/messenger.dart';
 import '../../ui/theme/yt_theme.dart';
 import '../../ui/widgets/common.dart';
 import '../../util/format.dart';
 
-/// Casting to Chromecast and DLNA TVs (docs/cast.md). The phone relays YouTube's muxed MP4, or the downloaded file.
+/// Casting (docs/cast.md): the YouPipe TV app plays by itself with the phone as its remote; for a Chromecast or a DLNA
+/// TV the phone relays the video.
 final castControllerProvider = Provider<CastController>((ref) => CastController());
 
 final castStatusProvider = Provider<CastStatus>((ref) {
@@ -27,12 +30,27 @@ final castStatusProvider = Provider<CastStatus>((ref) {
 /// The receiver's latest player state.
 final remotePlayerProvider = StreamProvider<RemotePlayer>((ref) => ref.watch(castControllerProvider).player);
 
+/// The current video couldn't be played on the receiver; the player shows this with a Retry button.
+final castFailedProvider = NotifierProvider<CastFailed, bool>(CastFailed.new);
+
+class CastFailed extends Notifier<bool> {
+  @override
+  bool build() => false;
+
+  void set(bool failed) => state = failed;
+}
+
+/// Retry taps; [castBridgeProvider] loads the current video on the receiver again.
+final _castRetries = StreamController<void>.broadcast();
+
 /// Hands the current video to the receiver while connected and keeps the phone paused; continues the queue when
 /// the receiver finishes; and hands playback back to the phone (at the same spot) when casting stops.
 /// Watched from the app root.
 final castBridgeProvider = Provider<void>((ref) {
   final cast = ref.watch(castControllerProvider);
   String? loadedId;
+  // The receiver repeats "finished" with every status update; the next video must start only once.
+  var ended = false;
   Duration lastPosition = Duration.zero;
 
   Future<void> loadCurrent() async {
@@ -40,10 +58,12 @@ final castBridgeProvider = Provider<void>((ref) {
     final svc = ref.read(playerServiceProvider);
     if (now == null || !cast.status.value.connected) return;
     final c = svc.controller.value;
-    final position = c?.value.position ?? Duration.zero;
+    // Right after a new video is chosen the controller may still be the last one's.
+    final position = svc.videoId.value == now.video.id ? c?.value.position ?? Duration.zero : Duration.zero;
     await c?.pause();
     if (loadedId == now.video.id) return;
     loadedId = now.video.id;
+    ref.read(castFailedProvider.notifier).set(false);
     final v = now.video;
     try {
       await cast.load(
@@ -53,12 +73,17 @@ final castBridgeProvider = Provider<void>((ref) {
           artist: v.channelName,
           artUri: Uri.parse(v.thumbnailOrDefault),
           duration: c?.value.duration,
+          isLive: v.isLive,
         ),
         localPath: svc.localVideo?.call(v.id)?.path,
         position: position,
       );
     } catch (e) {
+      debugPrint('YouPipe: casting ${v.id} failed: $e');
+      // Another video may have been chosen meanwhile.
+      if (loadedId != v.id) return;
       loadedId = null;
+      ref.read(castFailedProvider.notifier).set(true);
       showGlobalSnack("Couldn't cast this video");
     }
   }
@@ -69,6 +94,7 @@ final castBridgeProvider = Provider<void>((ref) {
     } else if (!next.connected && prev?.connected == true) {
       // Back to the phone, where the TV left off (paused, like YouTube).
       loadedId = null;
+      ref.read(castFailedProvider.notifier).set(false);
       final c = ref.read(playerServiceProvider).controller.value;
       if (lastPosition > Duration.zero) unawaited(c?.seekTo(lastPosition));
     }
@@ -80,12 +106,34 @@ final castBridgeProvider = Provider<void>((ref) {
   });
   final sub = cast.player.listen((p) {
     lastPosition = p.position;
-    if (p.finished && cast.status.value.connected) {
+    // Another video was chosen on the TV: follow it. (Not while a video chosen here is still on its way there.)
+    final now = ref.read(playbackProvider);
+    final failed = ref.read(castFailedProvider);
+    if (p.videoId case final id?
+        when id != now?.video.id && id != loadedId && (now == null || loadedId != null || failed)) {
+      loadedId = id;
+      ended = false;
+      ref.read(castFailedProvider.notifier).set(false);
+      final video = VideoItem(id: id, title: p.title ?? '', channelName: p.channel);
+      unawaited(ref.read(playbackProvider.notifier).play(video));
+      return;
+    }
+    if (p.playing) {
+      ended = false;
+      ref.read(castFailedProvider.notifier).set(false);
+    } else if (p.failed && loadedId != null) {
       loadedId = null;
-      unawaited(ref.read(playbackProvider.notifier).next(force: false));
+      ref.read(castFailedProvider.notifier).set(true);
+    }
+    if (p.finished && !ended && cast.status.value.connected) {
+      ended = true;
+      loadedId = null;
+      unawaited(ref.read(playbackProvider.notifier).next(force: false, countdown: false));
     }
   });
   ref.onDispose(sub.cancel);
+  final retries = _castRetries.stream.listen((_) => unawaited(loadCurrent()));
+  ref.onDispose(retries.cancel);
 });
 
 /// The Cast button: only shown when there's a device to cast to, or while casting.
@@ -176,6 +224,8 @@ class _CastSheetState extends ConsumerState<_CastSheet> {
                   subtitle: Text(
                     device == connected
                         ? (status.connected ? 'Connected' : 'Connecting…')
+                        : device.tvApp
+                        ? 'YouPipe TV'
                         : device.kind == CastKind.chromecast
                         ? 'Chromecast'
                         : 'Smart TV (DLNA)',
@@ -196,20 +246,112 @@ class _CastSheetState extends ConsumerState<_CastSheet> {
               if (connected != null)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-                  child: Align(
-                    alignment: Alignment.centerRight,
-                    child: TextButton(
-                      onPressed: () {
-                        Navigator.of(context).pop();
-                        cast.disconnect();
-                      },
-                      child: const Text('Disconnect'),
-                    ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      if (status.connected && status.tvApp)
+                        TextButton(
+                          onPressed: () {
+                            Navigator.of(context).pop();
+                            showTvRemote(context);
+                          },
+                          child: const Text('Remote'),
+                        ),
+                      TextButton(
+                        onPressed: () {
+                          Navigator.of(context).pop();
+                          cast.disconnect();
+                        },
+                        child: const Text('Disconnect'),
+                      ),
+                    ],
                   ),
                 ),
               const SizedBox(height: 8),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The TV's remote, for the YouPipe TV app.
+Future<void> showTvRemote(BuildContext context) => showModalBottomSheet<void>(
+  context: Navigator.of(context, rootNavigator: true).context,
+  useRootNavigator: true,
+  isScrollControlled: true,
+  builder: (_) => const TvRemoteSheet(),
+);
+
+class TvRemoteSheet extends ConsumerWidget {
+  const TvRemoteSheet({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    // Casting stopped: nothing left to control.
+    ref.listen(castStatusProvider, (_, next) {
+      if (!next.connected) Navigator.of(context).maybePop();
+    });
+    CastController cast() => ref.read(castControllerProvider);
+    final device = ref.watch(castStatusProvider).device ?? 'your TV';
+    final c = context.yt;
+    Widget button(Widget icon, String label, VoidCallback press, {bool primary = false}) => Padding(
+      padding: const EdgeInsets.all(4),
+      child: IconButton(
+        onPressed: () {
+          HapticFeedback.selectionClick();
+          press();
+        },
+        tooltip: label,
+        iconSize: 32,
+        style: IconButton.styleFrom(
+          fixedSize: const Size(72, 72),
+          backgroundColor: primary ? c.chipSelected : c.chip,
+          foregroundColor: primary ? c.onChipSelected : c.textPrimary,
+        ),
+        icon: icon,
+      ),
+    );
+
+    return SafeArea(
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+              child: Text(device, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w500)),
+            ),
+            button(const Icon(Symbols.keyboard_arrow_up), 'Up', () => cast().press(TvKey.up)),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                button(const Icon(Symbols.keyboard_arrow_left), 'Left', () => cast().press(TvKey.left)),
+                button(
+                  Text(
+                    'OK',
+                    style: TextStyle(color: c.onChipSelected, fontSize: 18, fontWeight: FontWeight.w500),
+                  ),
+                  'OK',
+                  () => cast().press(TvKey.ok),
+                  primary: true,
+                ),
+                button(const Icon(Symbols.keyboard_arrow_right), 'Right', () => cast().press(TvKey.right)),
+              ],
+            ),
+            button(const Icon(Symbols.keyboard_arrow_down), 'Down', () => cast().press(TvKey.down)),
+            const SizedBox(height: 12),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                button(const Icon(Symbols.arrow_back), 'Back', () => cast().press(TvKey.back)),
+                const SizedBox(width: 80),
+                button(const Icon(Symbols.home), 'Home', () => cast().goHome()),
+              ],
+            ),
+            const SizedBox(height: 16),
+          ],
         ),
       ),
     );
@@ -255,6 +397,7 @@ RemoteControls? castRemoteOf(WidgetRef ref) {
 /// The player area while casting: the thumbnail, "Playing on …", and the receiver's controls.
 Widget castingView(BuildContext context, WidgetRef ref, RemoteControls remote, VideoItem? video) {
   final total = remote.duration?.inMilliseconds ?? 0;
+  final failed = ref.watch(castFailedProvider);
   return Stack(
     fit: StackFit.expand,
     children: [
@@ -263,15 +406,25 @@ Widget castingView(BuildContext context, WidgetRef ref, RemoteControls remote, V
       Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          const Icon(Symbols.cast_connected, color: Colors.white, fill: 1, size: 32),
+          Icon(failed ? Symbols.error : Symbols.cast_connected, color: Colors.white, fill: failed ? 0 : 1, size: 32),
           const SizedBox(height: 8),
-          Text('Playing on ${remote.deviceName}', style: const TextStyle(color: Colors.white, fontSize: 15)),
-          const SizedBox(height: 4),
-          IconButton(
-            onPressed: remote.togglePlay,
-            iconSize: 48,
-            icon: Icon(remote.playing ? Symbols.pause : Symbols.play_arrow, fill: 1, color: Colors.white),
+          Text(
+            failed ? "Couldn't play this video on ${remote.deviceName}" : 'Playing on ${remote.deviceName}',
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: Colors.white, fontSize: 15),
           ),
+          const SizedBox(height: 4),
+          if (failed)
+            TextButton(
+              onPressed: () => _castRetries.add(null),
+              child: const Text('Retry', style: TextStyle(color: Colors.white)),
+            )
+          else
+            IconButton(
+              onPressed: remote.togglePlay,
+              iconSize: 48,
+              icon: Icon(remote.playing ? Symbols.pause : Symbols.play_arrow, fill: 1, color: Colors.white),
+            ),
         ],
       ),
       Positioned(
@@ -290,6 +443,12 @@ Widget castingView(BuildContext context, WidgetRef ref, RemoteControls remote, V
                 onChanged: total <= 0 ? null : (v) => remote.seek(Duration(milliseconds: (v * total).round())),
               ),
             ),
+            if (ref.watch(castStatusProvider).tvApp)
+              IconButton(
+                onPressed: () => showTvRemote(context),
+                tooltip: 'Remote',
+                icon: const Icon(Symbols.settings_remote, color: Colors.white, weight: 300),
+              ),
             const CastButton(color: Colors.white),
           ],
         ),

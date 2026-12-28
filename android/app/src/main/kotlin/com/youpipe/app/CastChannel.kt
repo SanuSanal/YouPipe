@@ -11,6 +11,7 @@ import android.os.PowerManager
 import androidx.mediarouter.media.MediaRouteSelector
 import androidx.mediarouter.media.MediaRouter
 import com.google.android.gms.cast.Cast
+import com.google.android.gms.cast.CastDevice
 import com.google.android.gms.cast.CastMediaControlIntent
 import com.google.android.gms.cast.MediaInfo
 import com.google.android.gms.cast.MediaLoadRequestData
@@ -120,6 +121,10 @@ object CastChannel {
                     result.success(null)
                 }
 
+                "findTvApps" ->
+                    runCatching { TvAppFinder(activity).find { result.success(it) } }
+                        .onFailure { result.error("NSD", it.toString(), null) }
+
                 "relayStart" -> {
                     relaying = true
                     holdLocks()
@@ -131,7 +136,7 @@ object CastChannel {
                     val videoId = call.argument<String>("videoId")!!
                     val localPath = call.argument<String>("localPath")
                     loader.execute {
-                        val registered = runCatching { CastProxy.register(videoId, localPath) }
+                        val registered = runCatching { CastProxy.register(videoId, localPath, maxHighFpsHeight = 1080) }
                         main.post {
                             val song = registered.getOrNull()
                             if (song == null) {
@@ -218,7 +223,8 @@ object CastChannel {
         val videoId = args["videoId"] as String
         val localPath = args["localPath"] as String?
         loader.execute {
-            val registered = runCatching { CastProxy.register(videoId, localPath) }
+            // Older Chromecasts play 60 fps up to 720p only.
+            val registered = runCatching { CastProxy.register(videoId, localPath, maxHighFpsHeight = 720) }
             main.post {
                 val client = session?.remoteMediaClient
                 val song = registered.getOrNull()
@@ -379,7 +385,10 @@ object CastChannel {
         val routes =
             router.routes
                 .filter { !it.isDefault && !it.isBluetooth && it.isEnabled && it.matchesSelector(selector) }
-                .map { mapOf("id" to it.id, "name" to it.name, "description" to it.description) }
+                .map {
+                    val host = CastDevice.getFromBundle(it.extras)?.inetAddress?.hostAddress
+                    mapOf("id" to it.id, "name" to it.name, "description" to it.description, "host" to host)
+                }
         send(mapOf("type" to "routes", "routes" to routes))
     }
 

@@ -18,7 +18,7 @@
 | 3 | Downloads (WorkManager + MediaMuxer, offline playback) | Yes: 480p (73 MB in 30 s, muxed), offline playback, retry |
 | 3 | Subscriptions import/export (Takeout, NewPipe) | Unit-tested; the user is trying the file picker |
 | 3 | Optional Google sign-in, account feeds, sync | Yes (the user's account, 2026-10-04; account.md) |
-| 4 | Casting (Chromecast, DLNA) for video | DLNA yes (the user's TV); Chromecast not tried |
+| 4 | Casting (Chromecast, DLNA) for video | DLNA yes, up to 1080p (the user's TV, 2026-12-28); Chromecast not tried |
 | 4 | In-app updater, release workflow, signing, R8 release build, website (like YouPipe Music's), README, remote config | Release build runs on the phone; repo and website published 2026-10-04 (https://github.com/SanuSanal/YouPipe, https://sanusanal.github.io/YouPipe/); remote config served. First release waits for the signing secrets |
 | 6 | Tablets (rotation, 2/3-column grids by orientation, bottom bar, two-column watch page; 2026-11-25) and Android TV / Fire TV (launcher banner, the remote: focus ring, keys, starting focus) | Google TV emulator (Android 16) and Pixel C tablet emulator, 2026-10-04; phone unchanged. A real TV not yet |
 
@@ -62,4 +62,6 @@
 
 - **Occasional 403 on VISIONOS DASH requests:** recovered by one re-resolve (streaming.md).
 - **4K plays at the display's resolution** (ExoPlayer's viewport cap).
-- **Casting is 360p** unless the video is downloaded (cast.md).
+- **Made-for-kids videos have no captions, chapters or seek previews:** the client that serves them has none (streaming.md).
+- **Live streams can't be cast,** except to the YouPipe TV app (cast.md).
+- **The phone can't open the YouPipe TV app on an Android TV,** only on a Samsung one: there it has to be open already, or the phone casts the normal way (cast.md).

@@ -6,8 +6,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import 'dlna.dart';
+import 'tv_app.dart';
 
-/// Casting to Chromecast (Google Cast SDK) and DLNA renderers such as smart TVs (docs/cast.md).
+/// Casting to the YouPipe TV app, Chromecast (Google Cast SDK) and DLNA renderers such as smart TVs (docs/cast.md).
 enum CastState {
   /// Nothing to cast to.
   none,
@@ -20,7 +21,13 @@ enum CastState {
 
 @immutable
 class CastStatus {
-  const CastStatus({this.state = CastState.none, this.device, this.volume = 0, this.volumeControl = true});
+  const CastStatus({
+    this.state = CastState.none,
+    this.device,
+    this.volume = 0,
+    this.volumeControl = true,
+    this.tvApp = false,
+  });
 
   factory CastStatus.fromMap(Map<Object?, Object?> m) => CastStatus(
     state: CastState.values.byName(m['state'] as String? ?? 'none'),
@@ -39,6 +46,9 @@ class CastStatus {
   /// Whether the receiver lets us set its volume (many Samsung TVs refuse it over DLNA).
   final bool volumeControl;
 
+  /// The YouPipe TV app plays, so the phone can also be its remote ([CastController.press]).
+  final bool tvApp;
+
   bool get connected => state == CastState.connected;
 
   CastStatus copyWith({CastState? state, String? device, double? volume, bool? volumeControl}) => CastStatus(
@@ -46,6 +56,7 @@ class CastStatus {
     device: device ?? this.device,
     volume: volume ?? this.volume,
     volumeControl: volumeControl ?? this.volumeControl,
+    tvApp: tvApp,
   );
 
   @override
@@ -54,10 +65,11 @@ class CastStatus {
       other.state == state &&
       other.device == device &&
       other.volume == volume &&
-      other.volumeControl == volumeControl;
+      other.volumeControl == volumeControl &&
+      other.tvApp == tvApp;
 
   @override
-  int get hashCode => Object.hash(state, device, volume, volumeControl);
+  int get hashCode => Object.hash(state, device, volume, volumeControl, tvApp);
 }
 
 enum RemoteState { idle, buffering, playing, paused }
@@ -65,7 +77,16 @@ enum RemoteState { idle, buffering, playing, paused }
 /// One status update from the receiver's player.
 @immutable
 class RemotePlayer {
-  const RemotePlayer({required this.state, this.idleReason, this.position = Duration.zero, this.duration, this.url});
+  const RemotePlayer({
+    required this.state,
+    this.idleReason,
+    this.position = Duration.zero,
+    this.duration,
+    this.url,
+    this.videoId,
+    this.title,
+    this.channel,
+  });
 
   factory RemotePlayer.fromMap(Map<Object?, Object?> m) => RemotePlayer(
     state: RemoteState.values.byName(m['state'] as String? ?? 'idle'),
@@ -87,6 +108,11 @@ class RemotePlayer {
 
   /// The relay URL of the loaded video (as returned by [RemotePlayback.load]).
   final String? url;
+
+  /// What the YouPipe TV app is playing, which may have been chosen on the TV.
+  final String? videoId;
+  final String? title;
+  final String? channel;
 
   bool get playing => state == RemoteState.playing;
   bool get finished => state == RemoteState.idle && idleReason == 'finished';
@@ -120,16 +146,45 @@ abstract class RemotePlayback {
   Future<void> setVolume(double volume);
 }
 
-enum CastKind { chromecast, dlna }
+/// A connection made from Dart: to a DLNA renderer or the YouPipe TV app.
+abstract class CastSession implements RemotePlayback {
+  Future<void> close();
+}
+
+enum CastKind {
+  chromecast,
+  dlna,
+
+  /// Only the YouPipe TV app (a Fire TV, say, which is neither of the others).
+  tvApp,
+}
 
 /// A device in the Cast sheet.
 @immutable
 class CastDevice {
-  const CastDevice({required this.id, required this.name, required this.kind, this.dlna});
+  const CastDevice({
+    required this.id,
+    required this.name,
+    required this.kind,
+    this.host,
+    this.dlna,
+    this.tvApp = false,
+    this.tvPort,
+  });
 
   final String id;
   final String name;
   final CastKind kind;
+
+  /// Its address on the Wi-Fi, when known.
+  final String? host;
+
+  /// The YouPipe TV app was found on it. Samsung TVs are asked when they're found as DLNA devices, and again by
+  /// [CastController.connect].
+  final bool tvApp;
+
+  /// The port of the TV app on an Android TV; null on a Samsung TV, where it's always the same.
+  final int? tvPort;
 
   /// Set for DLNA devices.
   final DlnaRenderer? dlna;
@@ -170,7 +225,12 @@ class _Chromecast {
         case 'routes':
           devices.value = [
             for (final r in (m['routes'] as List).cast<Map<Object?, Object?>>())
-              CastDevice(id: r['id'] as String, name: r['name'] as String, kind: CastKind.chromecast),
+              CastDevice(
+                id: r['id'] as String,
+                name: r['name'] as String,
+                kind: CastKind.chromecast,
+                host: r['host'] as String?,
+              ),
           ];
       }
     }, onError: (Object e) => debugPrint('YouPipe: cast events failed: $e'));
@@ -228,9 +288,18 @@ class CastController with WidgetsBindingObserver implements RemotePlayback {
   }
 
   _Chromecast? _chromecast;
-  DlnaSession? _dlna;
-  StreamSubscription<RemotePlayer>? _dlnaPlayer;
+  CastSession? _session;
+  StreamSubscription<RemotePlayer>? _sessionPlayer;
+
+  /// Shown while looking for the TV app on the chosen device.
+  CastStatus? _opening;
+
+  /// Counts [connect] and [disconnect] calls, so a slow one notices that a later one replaced it.
+  int _attempt = 0;
   List<CastDevice> _dlnaDevices = const [];
+
+  /// Android TVs with the YouPipe TV app open.
+  List<TvAppAddress> _tvApps = const [];
   bool _searching = false;
 
   final _status = ValueNotifier(const CastStatus());
@@ -253,17 +322,28 @@ class CastController with WidgetsBindingObserver implements RemotePlayback {
     if (state == AppLifecycleState.resumed) unawaited(refresh());
   }
 
-  /// Looks for DLNA renderers again (Chromecasts are found by the Cast SDK while the app is open).
+  /// Looks for DLNA renderers and TV apps again (Chromecasts are found by the Cast SDK while the app is open).
   Future<void> refresh() async {
     if (_searching) return;
     _searching = true;
+    final apps = TvApp.find();
     try {
       final found = await DlnaRenderer.discover();
-      _dlnaDevices = [for (final r in found) CastDevice(id: r.udn, name: r.name, kind: CastKind.dlna, dlna: r)];
+      CastDevice device(DlnaRenderer r, {bool tvApp = false}) =>
+          CastDevice(id: r.udn, name: r.name, kind: CastKind.dlna, host: r.avTransport.host, dlna: r, tvApp: tvApp);
+      if (_dlnaDevices.isEmpty) {
+        _dlnaDevices = [for (final r in found) device(r)];
+        _update();
+      }
+      _dlnaDevices = await Future.wait(
+        found.map((r) async => device(r, tvApp: await TvApp.available(r.avTransport.host))),
+      );
       _update();
     } catch (e) {
       debugPrint('YouPipe: DLNA discovery failed: $e');
     } finally {
+      _tvApps = await apps;
+      _update();
       _searching = false;
     }
   }
@@ -271,28 +351,81 @@ class CastController with WidgetsBindingObserver implements RemotePlayback {
   Future<void> connect(CastDevice device) async {
     if (connectedDevice.value == device) return;
     await disconnect();
+    final attempt = ++_attempt;
     connectedDevice.value = device;
+    _opening = CastStatus(state: CastState.connecting, device: device.name);
+    _update();
+    // The YouPipe TV app first; without it, or when it doesn't answer, the phone relays the video.
+    if (await _connectTvApp(device, attempt) || attempt != _attempt) return;
+    _opening = null;
+    if (device.kind == CastKind.tvApp) {
+      // Nothing else on this TV to cast to.
+      await disconnect();
+      return;
+    }
     if (device.kind == CastKind.chromecast) {
       await _chromecast?.connect(device);
       return;
     }
-    final session = DlnaSession(device.dlna!, onEnded: _onDlnaEnded);
-    _dlna = session;
-    session.status.addListener(_update);
-    _dlnaPlayer = session.player.listen(_player.add);
-    _update();
+    final session = DlnaSession(device.dlna!, onEnded: _onSessionEnded);
+    _attach(session);
     await session.connect();
   }
 
-  Future<void> disconnect() async {
-    final dlna = _dlna;
-    _dlna = null;
-    if (dlna != null) {
-      dlna.status.removeListener(_update);
-      await _dlnaPlayer?.cancel();
-      _dlnaPlayer = null;
-      await dlna.close();
+  /// False when [device] has no YouPipe TV app, or it can't be reached.
+  Future<bool> _connectTvApp(CastDevice device, int attempt) async {
+    final host = device.host;
+    final port = device.tvPort;
+    if (host == null) return false;
+    if (port == null) {
+      if (!await TvApp.available(host) || attempt != _attempt) return false;
+      try {
+        await TvApp.open(host);
+      } catch (e) {
+        debugPrint('YouPipe: opening the TV app failed: $e');
+        return false;
+      }
+      if (attempt != _attempt) return false;
     }
+    final session = TvAppSession(host: host, port: port, name: device.name, onEnded: _onSessionEnded);
+    _attach(session);
+    // On an Android TV the app is already open, unless it was closed since it was found.
+    final connected = await session.connect(timeout: Duration(seconds: port == null ? 15 : 6));
+    debugPrint('YouPipe: TV app on ${device.name}: ${connected ? 'connected' : 'no answer'}');
+    if (!connected && _session == session) await _detach();
+    return connected;
+  }
+
+  void _attach(CastSession session) {
+    _session = session;
+    session.status.addListener(_update);
+    _sessionPlayer = session.player.listen(_player.add);
+    _update();
+  }
+
+  Future<void> _detach() async {
+    final session = _session;
+    _session = null;
+    if (session == null) return;
+    session.status.removeListener(_update);
+    await _sessionPlayer?.cancel();
+    _sessionPlayer = null;
+    await session.close();
+  }
+
+  /// The remote's buttons, while [CastStatus.tvApp].
+  void press(TvKey key) {
+    if (_session case final TvAppSession tv) tv.press(key);
+  }
+
+  void goHome() {
+    if (_session case final TvAppSession tv) tv.goHome();
+  }
+
+  Future<void> disconnect() async {
+    _attempt++;
+    _opening = null;
+    await _detach();
     if (_chromecast?.status.value.state case CastState.connected || CastState.connecting) {
       await _chromecast?.disconnect();
     }
@@ -300,12 +433,29 @@ class CastController with WidgetsBindingObserver implements RemotePlayback {
     _update();
   }
 
-  void _onDlnaEnded() => unawaited(disconnect());
+  void _onSessionEnded() => unawaited(disconnect());
+
+  /// [known] with the ones the TV app is open on marked, then the TVs that only the app was found on.
+  @visibleForTesting
+  static List<CastDevice> withTvApps(List<CastDevice> known, List<TvAppAddress> apps) {
+    final ports = {for (final a in apps) a.host: a.port};
+    final hosts = {for (final d in known) d.host};
+    return [
+      for (final d in known)
+        if (ports[d.host] case final port?)
+          CastDevice(id: d.id, name: d.name, kind: d.kind, host: d.host, dlna: d.dlna, tvApp: true, tvPort: port)
+        else
+          d,
+      for (final a in apps)
+        if (!hosts.contains(a.host))
+          CastDevice(id: 'tv:${a.host}', name: a.name, kind: CastKind.tvApp, host: a.host, tvApp: true, tvPort: a.port),
+    ];
+  }
 
   void _update() {
     final chromecast = _chromecast?.status.value ?? const CastStatus();
-    final dlna = _dlna?.status.value;
-    devices.value = [...?_chromecast?.devices.value, ..._dlnaDevices];
+    final session = _session?.status.value ?? _opening;
+    devices.value = withTvApps([...?_chromecast?.devices.value, ..._dlnaDevices], _tvApps);
     if (chromecast.state == CastState.connected || chromecast.state == CastState.connecting) {
       _status.value = chromecast;
       if (connectedDevice.value?.kind != CastKind.chromecast) {
@@ -313,8 +463,8 @@ class CastController with WidgetsBindingObserver implements RemotePlayback {
             .where((d) => d.kind == CastKind.chromecast && d.name == chromecast.device)
             .firstOrNull;
       }
-    } else if (dlna != null) {
-      _status.value = dlna;
+    } else if (session != null) {
+      _status.value = session;
     } else {
       if (connectedDevice.value?.kind == CastKind.chromecast) connectedDevice.value = null;
       _status.value = CastStatus(state: devices.value.isEmpty ? CastState.none : CastState.available);
@@ -322,7 +472,7 @@ class CastController with WidgetsBindingObserver implements RemotePlayback {
   }
 
   RemotePlayback? get _active =>
-      _dlna ?? (_chromecast?.status.value.connected == true ? _ChromecastPlayback(this) : null);
+      _session ?? (_chromecast?.status.value.connected == true ? _ChromecastPlayback(this) : null);
 
   @override
   Future<String?> load({

@@ -92,7 +92,7 @@ class DlnaRenderer {
 }
 
 /// A connection to one renderer, following it by polling (renderers can't push to us here).
-class DlnaSession implements RemotePlayback {
+class DlnaSession implements CastSession {
   DlnaSession(this.renderer, {required this.onEnded})
     : _status = ValueNotifier(CastStatus(state: CastState.connecting, device: renderer.name));
 
@@ -112,6 +112,12 @@ class DlnaSession implements RemotePlayback {
   Duration _position = Duration.zero;
   Duration? _duration;
   bool _sawPlaying = false;
+
+  /// Since when the renderer should have been playing [_url].
+  DateTime? _loadedAt;
+
+  /// Longer than a TV needs to open a video; after this one that never played has failed.
+  static const _startTimeout = Duration(seconds: 30);
 
   /// Renderers only seek once playing, so a start position waits for that.
   Duration? _pendingSeek;
@@ -141,6 +147,7 @@ class DlnaSession implements RemotePlayback {
     _poll = Timer.periodic(const Duration(seconds: 1), (_) => _refresh());
   }
 
+  @override
   Future<void> close() async {
     _poll?.cancel();
     _poll = null;
@@ -159,6 +166,9 @@ class DlnaSession implements RemotePlayback {
     Duration position = Duration.zero,
     bool autoplay = true,
   }) async {
+    // Resolving takes seconds: the last video must not count as failed or finished meanwhile.
+    _loadedAt = null;
+    _sawPlaying = false;
     final relay = await CastRelay.url(item.id, localPath);
     _url = relay.url;
     _sawPlaying = false;
@@ -172,7 +182,10 @@ class DlnaSession implements RemotePlayback {
       'CurrentURI': relay.url,
       'CurrentURIMetaData': _didl(item, relay.url, relay.contentType),
     });
-    if (autoplay) await play();
+    if (autoplay) {
+      await play();
+      _loadedAt = DateTime.now();
+    }
     return relay.url;
   }
 
@@ -237,9 +250,11 @@ class DlnaSession implements RemotePlayback {
           // otherwise it was stopped on the TV.
           final duration = _duration;
           final nearEnd = duration != null && _position >= duration - const Duration(seconds: 5);
+          final loadedAt = _loadedAt;
+          final neverStarted = loadedAt != null && DateTime.now().difference(loadedAt) > _startTimeout;
           update = RemotePlayer(
             state: RemoteState.idle,
-            idleReason: _sawPlaying ? (nearEnd ? 'finished' : 'canceled') : null,
+            idleReason: _sawPlaying ? (nearEnd ? 'finished' : 'canceled') : (neverStarted ? 'error' : null),
             position: _position,
             duration: _duration,
             url: _url,
